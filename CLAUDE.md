@@ -8,9 +8,11 @@ Python 3.12 · pdfplumber · SDK Anthropic · pydantic · openpyxl · FastAPI ·
 Design: `_docs/specs/2026-12-22-extrator-de-precos-design.md`.
 
 ## Comandos
-- Instalar: `<comando>`
-- Rodar (dev): `<comando>`
-- Verificar antes de finalizar: `<typecheck / testes / lint>`
+- Instalar: `python -m venv .venv && .venv/Scripts/python -m pip install -e ".[dev]"`
+- Rodar: `.venv/Scripts/python -m extrator processar <pdf...> --saida saida/planilha.xlsx`
+- Verificar antes de finalizar: `.venv/Scripts/python -m pytest`
+- Teste com a API real: `.venv/Scripts/python -m pytest -m ia`
+- Enviar: `git -c credential.helper= -c 'credential.helper=!f() { echo username=x-access-token; echo "password=$(gh auth token --user Nick-Tostes)"; }; f' push`
 
 ## Convenções específicas
 - Fluxos em Mermaid no tema padrão, sem estilização própria.
