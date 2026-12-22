@@ -14,7 +14,8 @@ from extrator.aprendizado import MapaStore
 from extrator.base import Base
 from extrator.normalizar import fornecedor as chave_fornecedor
 from extrator.planilha import COLUNAS_PRECOS, escrever_planilha
-from extrator.processar import MOTIVO_DISCORDA, Contexto, aprovar, processar_arquivo
+from extrator.processar import (MOTIVO_DISCORDA, MOTIVO_FORA_DE_CONTEXTO, MOTIVO_NAO_E_TABELA, Contexto, aprovar,
+                                processar_arquivo)
 from fabrica.pdfs import EXE_RENOMEADO, FORNECEDOR, ITENS, pdf_em_branco, pdf_escaneado, pdf_instrucao, pdf_linhas
 from falsos import AGORA, linhas_ia
 
@@ -251,6 +252,13 @@ def test_pagina_fora_de_contexto_gera_alerta(ctx):
     ctx.ia.paginas_fora_de_contexto = [1]
     r = processar_arquivo("f.pdf", pdf_linhas(), ctx, AGORA)
     assert "página 1 não traz tabela de preços do fornecedor" in r.alertas
+    assert all(MOTIVO_FORA_DE_CONTEXTO in l.motivos for l in r.linhas)
+
+
+def test_linhas_de_documento_que_nao_e_tabela_vao_para_conferencia(ctx):
+    ctx.ia.e_tabela = False
+    r = processar_arquivo("o.pdf", pdf_linhas(), ctx, AGORA)
+    assert r.linhas and all(MOTIVO_NAO_E_TABELA in l.motivos for l in r.linhas)
 
 
 def test_pdf_em_branco_e_recusado_sem_chamar_a_ia(ctx):

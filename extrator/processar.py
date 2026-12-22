@@ -25,6 +25,8 @@ from extrator.portao import Recusado, nome_seguro, validar
 
 MOTIVO_DISCORDA = "mapa e IA discordam nesta linha"
 MOTIVO_ERRATA = "preço corrigido por errata"
+MOTIVO_FORA_DE_CONTEXTO = "página marcada como fora de contexto"
+MOTIVO_NAO_E_TABELA = "o documento pode não ser uma tabela de preços de fornecedor"
 RECUSA_NAO_E_TABELA = "Este arquivo não parece ser uma tabela de preços de fornecedor."
 RECUSA_SEM_PRECOS = "Não encontrei preços neste arquivo."
 RECUSA_EM_BRANCO = "O arquivo está em branco."
@@ -49,6 +51,7 @@ class _Extracao:
     discordantes: Counter = field(default_factory=Counter)
     mapa_promovido: Mapa | None = None
     parcial: bool = False
+    e_tabela: bool = True
 
 
 def _agora() -> datetime:
@@ -137,7 +140,8 @@ def _extrair(paginas: list[Pagina], formato: Formato, ctx: Contexto, r: Resultad
         raise Recusado(RECUSA_SEM_PRECOS if res.e_tabela else RECUSA_NAO_E_TABELA)
     cnpj = cnpj_confirmado(res.cnpj, paginas)
     extracao = _Extracao(res.fornecedor, cnpj, res.vigencia_inicio, res.linhas, valida_ate=res.valida_ate,
-                         fora_de_contexto=res.paginas_fora_de_contexto, parcial=bool(res.paginas_falhas))
+                         fora_de_contexto=res.paginas_fora_de_contexto, parcial=bool(res.paginas_falhas),
+                         e_tabela=res.e_tabela)
     if promovido_sem_texto:  # o mapa fica intacto: só roda com texto em todas as páginas
         return extracao
     if mapa is not None:  # em experiência: IA e mapa rodam juntos
@@ -180,6 +184,10 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
                       observacao=_limpo(l.observacao))
         if l.corrigido_por_errata:
             linha.marcar(MOTIVO_ERRATA)
+        if l.pagina in ext.fora_de_contexto:
+            linha.marcar(MOTIVO_FORA_DE_CONTEXTO)
+        if not ext.e_tabela:
+            linha.marcar(MOTIVO_NAO_E_TABELA)
         linhas.append(linha)
     linhas, r.descartadas = deduplicar(linhas, forn_chave)
     conferir(linhas, paginas, formato, forn_chave)
