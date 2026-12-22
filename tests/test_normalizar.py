@@ -4,6 +4,7 @@ from decimal import Decimal
 import pytest
 
 from extrator import normalizar as n
+from extrator.modelos import Pagina
 
 
 def test_texto_tira_acento_caixa_e_espacos():
@@ -90,3 +91,11 @@ def test_converter_data():
 def test_encontrar_vigencia():
     assert n.encontrar_vigencia("Tabela válida a partir de 01/12/2026") == date(2026, 12, 1)
     assert n.encontrar_vigencia("Emitido em 01/12/2026") is None
+
+
+def test_cnpj_confirmado_so_se_estiver_no_texto():
+    paginas = [Pagina(numero=1, texto="Madeiras Silva CNPJ 12.345.678/0001-90")]
+    assert n.cnpj_confirmado("12.345.678/0001-90", paginas) == "12345678000190"
+    assert n.cnpj_confirmado("11.222.333/0001-44", paginas) is None
+    assert n.cnpj_confirmado("12.345", paginas) is None
+    assert n.cnpj_confirmado(None, paginas) is None

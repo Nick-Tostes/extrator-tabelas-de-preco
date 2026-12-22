@@ -19,9 +19,8 @@ from extrator.ia import LinhaIA, ResultadoIA, custo_usd
 from extrator.leitura import ler_paginas
 from extrator.mapa import Mapa, Quebra, aplicar, assinatura, mesmas_linhas
 from extrator.modelos import Linha, Pagina, ResultadoArquivo
-from extrator.normalizar import (Formato, converter_data, converter_preco, detectar_formato,
+from extrator.normalizar import (Formato, cnpj_confirmado, converter_data, converter_preco, detectar_formato,
                                  encontrar_vigencia, texto)
-from extrator.normalizar import fornecedor as chave_fornecedor
 from extrator.portao import Recusado, nome_seguro, validar
 
 MOTIVO_DISCORDA = "mapa e IA discordam nesta linha"
@@ -42,6 +41,7 @@ class _Extracao:
     linhas: list[LinhaIA]
     discordantes: Counter = field(default_factory=Counter)
     mapa_promovido: Mapa | None = None
+    parcial: bool = False
 
 
 def _agora() -> datetime:
@@ -93,7 +93,9 @@ def _usar_ia(paginas: list[Pagina], ctx: Contexto, r: ResultadoArquivo) -> Resul
 
 def _extrair(paginas: list[Pagina], formato: Formato, ctx: Contexto, r: ResultadoArquivo) -> _Extracao:
     mapa = ctx.mapas.reconhecer(paginas)
-    if mapa is not None and mapa.estado == "promovido":
+    promovido_sem_texto = (mapa is not None and mapa.estado == "promovido"
+                           and not all(p.tem_texto for p in paginas))
+    if mapa is not None and mapa.estado == "promovido" and not promovido_sem_texto:
         try:
             linhas = aplicar(mapa, paginas)
             if not linhas or _fora_da_media(mapa, len(linhas)):
@@ -104,10 +106,14 @@ def _extrair(paginas: list[Pagina], formato: Formato, ctx: Contexto, r: Resultad
             mapa = None
         else:
             r.caminho, r.mapa_id, r.estado_mapa, r.custo_usd = "mapa", mapa.id, "promovido", Decimal("0")
-            return _Extracao(mapa.fornecedor, mapa.cnpj, None, linhas, mapa_promovido=mapa)
+            return _Extracao(mapa.fornecedor, cnpj_confirmado(mapa.cnpj, paginas), None, linhas,
+                             mapa_promovido=mapa)
 
     res = _usar_ia(paginas, ctx, r)
-    extracao = _Extracao(res.fornecedor, res.cnpj, res.vigencia, res.linhas)
+    cnpj = cnpj_confirmado(res.cnpj, paginas)
+    extracao = _Extracao(res.fornecedor, cnpj, res.vigencia, res.linhas, parcial=bool(res.paginas_falhas))
+    if promovido_sem_texto:  # o mapa fica intacto: só roda com texto em todas as páginas
+        return extracao
     if mapa is not None:  # em experiência: IA e mapa rodam juntos
         try:
             linhas_mapa = aplicar(mapa, paginas)
@@ -122,7 +128,7 @@ def _extrair(paginas: list[Pagina], formato: Formato, ctx: Contexto, r: Resultad
         r.alertas.append("mapa em experiência discordou da IA e foi descartado")
         ctx.mapas.remover(mapa)
 
-    novo = inferir(paginas, res.linhas, res.fornecedor, res.cnpj, formato)
+    novo = inferir(paginas, res.linhas, res.fornecedor, cnpj, formato)
     if novo is not None:
         ctx.mapas.salvar(novo)
         r.mapa_id, r.estado_mapa = novo.id, "novo"
@@ -135,7 +141,7 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
             ctx: Contexto, agora: datetime) -> None:
     vigencia = converter_data(ext.vigencia) or encontrar_vigencia("\n".join(p.texto for p in paginas))
     fornecedor = ext.fornecedor.strip()
-    forn_chave = chave_fornecedor(fornecedor, ext.cnpj)
+    forn_chave = ctx.base.resolver_fornecedor(fornecedor, ext.cnpj)
     linhas = [Linha(fornecedor=fornecedor, cnpj=ext.cnpj, codigo=_limpo(l.codigo), produto=l.produto.strip(),
                     variacao=_limpo(l.variacao), unidade=_limpo(l.unidade),
                     preco=converter_preco(l.preco_texto, formato), preco_texto=l.preco_texto,
@@ -155,7 +161,7 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
             and Decimal(sumidos) / na_base > config.LIMITE_NOME_DESALINHADO):
         r.alertas.append("muitos itens novos e muitos sumidos do mesmo fornecedor: "
                          "os nomes podem ter mudado; confira antes de aprovar")
-    r.fornecedor, r.cnpj, r.linhas = fornecedor, ext.cnpj, linhas
+    r.fornecedor, r.cnpj, r.fornecedor_chave, r.linhas = fornecedor, ext.cnpj, forn_chave, linhas
 
 
 def processar_arquivo(nome: str, dados: bytes, ctx: Contexto, agora: datetime | None = None) -> ResultadoArquivo:
@@ -176,7 +182,11 @@ def processar_arquivo(nome: str, dados: bytes, ctx: Contexto, agora: datetime | 
     if hash_conteudo:
         anterior = ctx.base.buscar(hash_conteudo=hash_conteudo)
         if anterior is not None:
-            return anterior
+            copia = anterior.model_copy(update=dict(
+                arquivo=arquivo.nome, sha256=arquivo.sha256, aprovado_em=None,
+                alertas=[*anterior.alertas, f"mesmo conteúdo de {anterior.arquivo}"]))
+            ctx.base.registrar(copia)
+            return copia
 
     formato = detectar_formato([p.texto for p in paginas])
     alertas_herdados: list[str] = []
@@ -202,6 +212,9 @@ def processar_arquivo(nome: str, dados: bytes, ctx: Contexto, agora: datetime | 
             ctx.mapas.salvar(promovido)
         break
 
+    if ext.parcial:
+        r.alertas.append("páginas não lidas; o arquivo não foi guardado e pode ser reenviado")
+        return r
     ctx.base.registrar(r)
     return r
 

@@ -42,8 +42,9 @@ class IAFalsa:
 
     modelo = "claude-sonnet-5-5"
 
-    def __init__(self, fornecedor, linhas, cnpj=None, vigencia=None):
+    def __init__(self, fornecedor, linhas, cnpj=None, vigencia=None, paginas_falhas=None):
         self.fornecedor, self.linhas, self.cnpj, self.vigencia = fornecedor, linhas, cnpj, vigencia
+        self.paginas_falhas = paginas_falhas or []
         self.chamadas = 0
         self.paginas_vistas = []
 
@@ -51,7 +52,7 @@ class IAFalsa:
         self.chamadas += 1
         self.paginas_vistas = list(paginas)
         return ResultadoIA(fornecedor=self.fornecedor, cnpj=self.cnpj, vigencia=self.vigencia,
-                           linhas=list(self.linhas), tokens_entrada=1000, tokens_saida=200)
+                           linhas=list(self.linhas), tokens_entrada=1000, tokens_saida=200, paginas_falhas=list(self.paginas_falhas))
 
 
 def linhas_ia(itens, pagina=1):

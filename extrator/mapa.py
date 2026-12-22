@@ -51,8 +51,8 @@ def reconhece(mapa: Mapa, paginas: list[Pagina]) -> bool:
     documento = texto(bruto)
     if not documento:
         return False
-    if mapa.cnpj:
-        digitos = re.sub(r"\D", "", mapa.cnpj)
+    digitos = re.sub(r"\D", "", mapa.cnpj or "")
+    if len(digitos) == 14:
         if digitos not in re.sub(r"\D", "", bruto):
             return False
     elif texto(mapa.fornecedor) not in documento:
@@ -62,20 +62,25 @@ def reconhece(mapa: Mapa, paginas: list[Pagina]) -> bool:
 
 def aplicar(mapa: Mapa, paginas: list[Pagina]) -> list[LinhaIA]:
     cabecalho = [texto(c) for c in mapa.cabecalho]
-    indice: dict[str, int] | None = None
-    colunas = 0
+    ultimo: tuple[dict[str, int], int] | None = None  # último cabeçalho visto: índice e nº de colunas
+    achou = False
     ultimo_produto = None
     linhas: list[LinhaIA] = []
     for pagina in paginas:
         tabelas = pagina.tabelas_linhas if mapa.estrategia == "linhas" else pagina.tabelas_texto
-        for tabela in tabelas:
+        for posicao, tabela in enumerate(tabelas):
+            # o índice vale só na tabela do cabeçalho; a 1ª tabela da página seguinte herda (continuação)
+            ativo = ultimo if posicao == 0 else None
             for linha in tabela:
                 celulas = [texto(c) for c in linha]
                 if [c for c in celulas if c] == cabecalho:
-                    indice = {c: i for i, c in enumerate(celulas) if c}
-                    colunas = len(linha)
+                    ativo = ultimo = ({c: i for i, c in enumerate(celulas) if c}, len(linha))
+                    achou = True
                     continue
-                if indice is None or len(linha) != colunas:
+                if ativo is None:
+                    continue
+                indice, colunas = ativo
+                if len(linha) != colunas:
                     continue
 
                 def celula(rotulo):
@@ -103,7 +108,7 @@ def aplicar(mapa: Mapa, paginas: list[Pagina]) -> list[LinhaIA]:
                         preco = celula(rotulo)
                         if preco and converter_preco(preco, mapa.formato_preco) is not None:
                             linhas.append(LinhaIA(**comum, variacao=rotulo, preco_texto=preco))
-    if indice is None:
+    if not achou:
         raise Quebra("cabeçalho do mapa não encontrado")
     return linhas
 

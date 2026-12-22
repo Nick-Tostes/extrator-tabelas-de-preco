@@ -1,9 +1,14 @@
+import hashlib
 from collections import Counter
 from datetime import date
 from decimal import Decimal
+from io import BytesIO
+
+from pypdf import PdfReader, PdfWriter
 
 from extrator.aprendizado import MapaStore
 from extrator.base import Base
+from extrator.normalizar import fornecedor as chave_fornecedor
 from extrator.processar import MOTIVO_DISCORDA, Contexto, aprovar, processar_arquivo
 from fabrica.pdfs import EXE_RENOMEADO, FORNECEDOR, ITENS, pdf_escaneado, pdf_instrucao, pdf_linhas
 from falsos import AGORA, linhas_ia
@@ -117,3 +122,58 @@ def test_sem_chave_de_ia(tmp_path):
 def test_escaneado_vai_inteiro_para_conferencia(ctx):
     r = processar_arquivo("e.pdf", pdf_escaneado(), ctx, AGORA)
     assert r.caminho == "ia-imagem" and r.para_conferir == 4
+
+
+def _sha(dados):
+    return hashlib.sha256(dados).hexdigest()
+
+
+def test_cnpj_inventado_pela_ia_nao_e_usado(ctx):
+    ctx.ia.cnpj = "11.222.333/0001-44"
+    r = _rodar(ctx, ITENS, "a.pdf")
+    assert r.cnpj is None and all(l.cnpj is None for l in r.linhas)
+    assert r.fornecedor_chave == chave_fornecedor(FORNECEDOR)
+
+
+def test_fornecedor_com_cnpj_e_depois_so_com_nome_nao_duplica_a_base(ctx):
+    _rodar(ctx, ITENS, "a.pdf", aprovar_depois=True)
+    ctx.ia.cnpj = None
+    ctx.ia.linhas = linhas_ia(ITENS)
+    r = processar_arquivo("b.pdf", pdf_linhas(ITENS, cnpj="não informado"), ctx, AGORA)
+    assert Counter(m.classificacao for m in r.mudancas) == {"igual": 4}
+    aprovar(r.sha256, ctx, AGORA)
+    assert len(ctx.base.vigentes()) == 4
+
+
+def test_resultado_com_pagina_falha_nao_fica_registrado(ctx):
+    ctx.ia.paginas_falhas = [1]
+    r = _rodar(ctx, ITENS, "a.pdf")
+    assert any("não foi guardado" in a for a in r.alertas)
+    assert ctx.base.buscar(sha=r.sha256) is None
+    ctx.ia.paginas_falhas = []
+    assert not processar_arquivo("a.pdf", pdf_linhas(), ctx, AGORA).repetido
+
+
+def test_duplicado_por_conteudo_devolve_o_arquivo_atual_e_pode_ser_aprovado(ctx):
+    processar_arquivo("a.pdf", pdf_linhas(titulo="versão A"), ctx, AGORA)
+    dados_b = pdf_linhas(titulo="versão B")
+    r = processar_arquivo("b.pdf", dados_b, ctx, AGORA)
+    assert r.repetido and r.arquivo == "b.pdf" and r.sha256 == _sha(dados_b)
+    assert any("mesmo conteúdo de a.pdf" in a for a in r.alertas)
+    assert aprovar(_sha(dados_b), ctx, AGORA).aprovado_em == AGORA
+    assert len(ctx.base.vigentes()) == 4
+
+
+def test_mapa_promovido_nao_roda_com_pagina_sem_texto(ctx):
+    _promover(ctx)
+    promovido = ctx.mapas.listar()[0]
+    escritor = PdfWriter()
+    for dados in (pdf_linhas(ITENS), pdf_escaneado()):
+        escritor.append(PdfReader(BytesIO(dados)))
+    buf = BytesIO()
+    escritor.write(buf)
+    antes = ctx.ia.chamadas
+    ctx.ia.linhas = linhas_ia(ITENS)
+    r = processar_arquivo("misto.pdf", buf.getvalue(), ctx, AGORA)
+    assert r.caminho != "mapa" and ctx.ia.chamadas == antes + 1
+    assert [(m.id, m.estado) for m in ctx.mapas.listar()] == [(promovido.id, "promovido")]

@@ -37,7 +37,8 @@ LEGENDA = [
     ("Aba Mudanças", "O que este envio muda na base. Itens iguais aos da base não aparecem aqui."),
     ("Aba Resumo", "Uma linha por arquivo: caminho usado, contagens, custo e alertas."),
     ("Status OK", "Todas as conferências automáticas passaram."),
-    ("Status CONFERIR", "Alguma conferência falhou. O motivo está na coluna Motivo."),
+    ("Status CONFERIR", "Alguma conferência falhou. O motivo está na coluna Motivo. "
+     "Linhas para conferir não entram na base ao aprovar."),
     ("Caminho mapa", "Lido por um mapa aprendido, sem IA e sem custo."),
     ("Caminho ia-texto", "A IA leu o texto das páginas."),
     ("Caminho ia-imagem", "A IA leu a imagem das páginas (PDF escaneado)."),

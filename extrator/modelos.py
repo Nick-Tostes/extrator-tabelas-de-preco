@@ -70,6 +70,7 @@ class ResultadoArquivo(BaseModel):
     hash_conteudo: str | None = None
     fornecedor: str | None = None
     cnpj: str | None = None
+    fornecedor_chave: str | None = None
     paginas: int = 0
     caminho: Caminho
     linhas: list[Linha] = Field(default_factory=list)

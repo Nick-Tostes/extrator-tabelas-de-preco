@@ -44,3 +44,12 @@ def test_tempo_limite(monkeypatch):
 def test_corrompido():
     with pytest.raises(Recusado, match="ilegível"):
         _ler(b"%PDF-1.4\nisto nao e um pdf de verdade")
+
+
+def test_saida_corrompida_do_filho_e_recusada(monkeypatch):
+    class Saida:
+        returncode, stdout = 0, b"{nao e json"
+
+    monkeypatch.setattr("extrator.leitura.subprocess.run", lambda *a, **k: Saida())
+    with pytest.raises(Recusado, match="corrompido"):
+        _ler(pdf_linhas())

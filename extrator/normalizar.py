@@ -37,6 +37,14 @@ def fornecedor(nome: str | None, cnpj: str | None = None) -> str:
     return " ".join(palavras)
 
 
+def cnpj_confirmado(cnpj: str | None, paginas) -> str | None:
+    """Os 14 dígitos do CNPJ, só se aparecerem no texto das páginas. Senão, None."""
+    digitos = re.sub(r"\D", "", cnpj or "")
+    if len(digitos) != 14:
+        return None
+    return digitos if digitos in re.sub(r"\D", "", " ".join(p.texto for p in paginas)) else None
+
+
 def chave(fornecedor_chave: str, codigo: str | None, produto: str, variacao: str | None) -> str:
     """Chave do item: pelo código do fornecedor quando existe, senão por produto e variação."""
     if codigo and texto(codigo):

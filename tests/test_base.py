@@ -108,3 +108,17 @@ def test_aprovar_arquivo_desconhecido(base):
 def test_contar_itens(base):
     _aprovado(base, [_linha(), _linha(variacao="18 mm")], "s1")
     assert base.contar_itens(FORN) == 2
+
+
+def test_aprovar_nao_grava_linha_para_conferir(base):
+    conferir = _linha(produto="Duvidoso")
+    conferir.marcar("preço não bate com o texto")
+    _aprovado(base, [_linha(), conferir], "s1")
+    assert [l.produto for l in base.vigentes()] == ["Painel"]
+
+
+def test_resolver_fornecedor_une_cnpj_e_nome(base):
+    _aprovado(base, [_linha()], "s1")
+    assert base.resolver_fornecedor("Madeiras Silva Ltda", "12.345.678/0001-90") == FORN
+    assert base.resolver_fornecedor("Outra Ltda", None) == "outra"
+    assert base.resolver_fornecedor("Outra Ltda", "11.222.333/0001-44") == "11222333000144"

@@ -68,6 +68,18 @@ class Base:
             (item_id,)).fetchone()
         return Decimal(preco), date.fromisoformat(vigencia)
 
+    def resolver_fornecedor(self, nome: str, cnpj: str | None) -> str:
+        """Chave única do fornecedor: a que a base já usa (CNPJ ou nome), senão a nova."""
+        nova = chave_fornecedor(nome, cnpj)
+        if nova.isdigit() and self.con.execute(
+                "SELECT 1 FROM itens WHERE fornecedor_chave = ? LIMIT 1", (nova,)).fetchone():
+            return nova
+        alvo = chave_fornecedor(nome)
+        for k, nome_da_base in self.con.execute("SELECT DISTINCT fornecedor_chave, fornecedor FROM itens"):
+            if chave_fornecedor(nome_da_base) == alvo:
+                return k
+        return nova
+
     def contar_itens(self, forn_chave: str) -> int:
         return self.con.execute("SELECT COUNT(*) FROM itens WHERE fornecedor_chave = ?", (forn_chave,)).fetchone()[0]
 
@@ -107,18 +119,19 @@ class Base:
         return mudancas
 
     def aprovar(self, sha: str, quando: datetime) -> ResultadoArquivo:
-        """Grava na base o que o arquivo traz de novo ou alterado. Idempotente."""
+        """Grava na base o que o arquivo traz de novo ou alterado, só das linhas OK. Idempotente."""
         r = self.buscar(sha=sha)
         if r is None:
             raise KeyError(sha)
         r.repetido = False
         if r.aprovado_em is not None:
             return r
-        forn_chave = chave_fornecedor(r.fornecedor, r.cnpj)
+        forn_chave = r.fornecedor_chave or self.resolver_fornecedor(r.fornecedor or "", r.cnpj)
         hoje = r.processado_em.date()
         with self.con:
             for linha in r.linhas:
-                if linha.preco is None or any(m.startswith("conflito") for m in linha.motivos):
+                if (linha.preco is None or linha.status == "CONFERIR"
+                        or any(m.startswith("conflito") for m in linha.motivos)):
                     continue
                 k = chave(forn_chave, linha.codigo, linha.produto, linha.variacao)
                 vigencia = linha.vigencia or hoje
