@@ -1,0 +1,146 @@
+"""Planilha de saída: Preços, Mudanças, Resumo e Legenda.
+
+Uma linha por informação, sem célula mesclada. Texto é sempre gravado como texto, então um
+produto chamado "=HYPERLINK(...)" nunca vira fórmula.
+"""
+
+from decimal import Decimal
+from pathlib import Path
+
+from openpyxl import Workbook
+from openpyxl.formatting.rule import FormulaRule
+from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.table import Table, TableStyleInfo
+
+from extrator import VERSAO
+from extrator.modelos import Linha, Mudanca, ResultadoArquivo
+
+COLUNAS_PRECOS = ["Fornecedor", "Código do fornecedor", "Produto", "Variação", "Unidade", "Preço (R$)",
+                  "Vigência", "Status", "Motivo", "Arquivo", "Página"]
+COLUNAS_MUDANCAS = ["Classificação", "Fornecedor", "Código do fornecedor", "Produto", "Variação",
+                    "Preço anterior (R$)", "Preço novo (R$)", "Variação (%)", "Vigência anterior", "Vigência nova"]
+COLUNAS_RESUMO = ["Fornecedor", "Arquivo", "Páginas", "Linhas", "Para conferir", "Caminho", "Estado do mapa",
+                  "Novos", "Iguais", "Alterados", "Conflitos", "Sumidos", "Duplicadas descartadas",
+                  "Tokens de entrada", "Tokens de saída", "Custo estimado (US$)", "Alertas", "Processado em",
+                  "Conferência aprovada em"]
+
+FORMATO_PRECO = "#,##0.00##"
+FORMATO_DATA = "DD/MM/YYYY"
+FORMATO_DATAHORA = "DD/MM/YYYY HH:MM"
+FORMATO_PCT = "0.00"
+FORMATO_CUSTO = "0.0000"
+DESTAQUE = PatternFill(start_color="FFF4CC", end_color="FFF4CC", fill_type="solid")
+
+LEGENDA = [
+    ("Aba Preços", "Uma linha por produto e variação lidos neste envio."),
+    ("Aba Mudanças", "O que este envio muda na base. Itens iguais aos da base não aparecem aqui."),
+    ("Aba Resumo", "Uma linha por arquivo: caminho usado, contagens, custo e alertas."),
+    ("Status OK", "Todas as conferências automáticas passaram."),
+    ("Status CONFERIR", "Alguma conferência falhou. O motivo está na coluna Motivo."),
+    ("Caminho mapa", "Lido por um mapa aprendido, sem IA e sem custo."),
+    ("Caminho ia-texto", "A IA leu o texto das páginas."),
+    ("Caminho ia-imagem", "A IA leu a imagem das páginas (PDF escaneado)."),
+    ("Caminho misto", "Parte das páginas lida por texto, parte por imagem."),
+    ("Caminho recusado", "O arquivo não foi lido. O motivo está em Alertas."),
+    ("novo", "Item que não existia na base."),
+    ("igual", "Item com o mesmo preço da base. Não é gravado de novo."),
+    ("alterado", "Preço diferente com vigência mais nova. Vira nova versão, e a anterior fica no histórico."),
+    ("conflito", "Preço diferente com a mesma vigência ou mais antiga. Não é gravado."),
+    ("sumiu", "Estava na base e não veio neste arquivo."),
+    ("Célula vazia", "O PDF não traz essa informação."),
+    ("Custo estimado", "Calculado pelos tokens usados e pelo preço público do modelo, em dólar."),
+]
+
+
+def _escrever(ws, nome_tabela: str, colunas: list[str], linhas: list[list], formatos: dict[int, str]) -> None:
+    ws.append(colunas)
+    for celula in ws[1]:
+        celula.font = Font(bold=True)
+    for i, valores in enumerate(linhas, start=2):
+        for j, valor in enumerate(valores, start=1):
+            celula = ws.cell(row=i, column=j)
+            celula.value = valor
+            if isinstance(valor, str):
+                celula.data_type = "s"  # texto nunca vira fórmula
+            if j in formatos and valor is not None:
+                celula.number_format = formatos[j]
+    ultima = get_column_letter(len(colunas))
+    if linhas:
+        ws.add_table(Table(displayName=nome_tabela, ref=f"A1:{ultima}{len(linhas) + 1}",
+                           tableStyleInfo=TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)))
+    else:
+        ws.auto_filter.ref = f"A1:{ultima}1"
+    ws.freeze_panes = "A2"
+    for j, nome in enumerate(colunas, start=1):
+        maior = max([len(nome)] + [len(str(v[j - 1])) for v in linhas if v[j - 1] is not None])
+        ws.column_dimensions[get_column_letter(j)].width = min(maior + 2, 60)
+
+
+def _precos(ws, linhas: list[Linha]) -> None:
+    valores = [[l.fornecedor, l.codigo, l.produto, l.variacao, l.unidade, l.preco, l.vigencia, l.status,
+                "; ".join(l.motivos) or None, l.arquivo, l.pagina] for l in linhas]
+    _escrever(ws, "Precos", COLUNAS_PRECOS, valores, {6: FORMATO_PRECO, 7: FORMATO_DATA})
+    if linhas:
+        ws.conditional_formatting.add(f"A2:K{len(linhas) + 1}",
+                                      FormulaRule(formula=['$H2="CONFERIR"'], fill=DESTAQUE))
+
+
+def _mudanca(m: Mudanca) -> list:
+    pct = m.variacao_pct
+    return [m.classificacao, m.fornecedor, m.codigo, m.produto, m.variacao, m.preco_anterior, m.preco_novo,
+            pct.quantize(Decimal("0.01")) if pct is not None else None, m.vigencia_anterior, m.vigencia_nova]
+
+
+def _alertas(r: ResultadoArquivo) -> str | None:
+    itens = list(r.alertas)
+    if r.recusa:
+        itens.insert(0, f"recusado: {r.recusa}")
+    if r.repetido:
+        itens.insert(0, "já processado antes; resultado anterior reaproveitado")
+    return "; ".join(itens) or None
+
+
+def _resumo(r: ResultadoArquivo) -> list:
+    return [r.fornecedor, r.arquivo, r.paginas, len(r.linhas), r.para_conferir, r.caminho, r.estado_mapa,
+            r.contagem("novo"), r.contagem("igual"), r.contagem("alterado"), r.contagem("conflito"),
+            r.contagem("sumiu"), r.descartadas, r.tokens_entrada, r.tokens_saida, r.custo_usd, _alertas(r),
+            r.processado_em, r.aprovado_em]
+
+
+def _legenda(ws) -> None:
+    ws.append(["Item", "Significado"])
+    for celula in ws[1]:
+        celula.font = Font(bold=True)
+    for item, significado in LEGENDA + [("Versão", f"extrator {VERSAO}")]:
+        ws.append([item, significado])
+    ws.column_dimensions["A"].width = 20
+    ws.column_dimensions["B"].width = 90
+
+
+def escrever_planilha(caminho: Path, resultados: list[ResultadoArquivo]) -> None:
+    caminho = Path(caminho)
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Preços"
+    _precos(ws, [linha for r in resultados for linha in r.linhas])
+    mudancas = [_mudanca(m) for r in resultados for m in r.mudancas if m.classificacao != "igual"]
+    _escrever(wb.create_sheet("Mudanças"), "Mudancas", COLUNAS_MUDANCAS, mudancas,
+              {6: FORMATO_PRECO, 7: FORMATO_PRECO, 8: FORMATO_PCT, 9: FORMATO_DATA, 10: FORMATO_DATA})
+    _escrever(wb.create_sheet("Resumo"), "Resumo", COLUNAS_RESUMO, [_resumo(r) for r in resultados],
+              {16: FORMATO_CUSTO, 18: FORMATO_DATAHORA, 19: FORMATO_DATAHORA})
+    _legenda(wb.create_sheet("Legenda"))
+    wb.save(caminho)
+
+
+def escrever_base(caminho: Path, linhas: list[Linha]) -> None:
+    """Planilha com os preços vigentes de toda a base."""
+    caminho = Path(caminho)
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Preços"
+    _precos(ws, linhas)
+    _legenda(wb.create_sheet("Legenda"))
+    wb.save(caminho)

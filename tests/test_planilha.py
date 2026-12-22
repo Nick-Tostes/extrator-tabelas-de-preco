@@ -1,0 +1,83 @@
+from datetime import date, datetime
+from decimal import Decimal
+
+from openpyxl import load_workbook
+
+from extrator.modelos import Linha, Mudanca, ResultadoArquivo
+from extrator.planilha import COLUNAS_PRECOS, FORMATO_PRECO, escrever_base, escrever_planilha
+
+FORMULA = '=HYPERLINK("http://exemplo.invalido";"Clique")'
+
+
+def _linha(produto="Painel", status="OK", motivos=()):
+    return Linha(fornecedor="Madeiras Silva", produto=produto, variacao="15 mm", preco=Decimal("189.90"),
+                 preco_texto="R$ 189,90", vigencia=date(2026, 12, 1), pagina=1, arquivo="a.pdf",
+                 status=status, motivos=list(motivos))
+
+
+def _resultado():
+    return ResultadoArquivo(
+        arquivo="a.pdf", sha256="s", fornecedor="Madeiras Silva", paginas=1, caminho="ia-texto",
+        linhas=[_linha(FORMULA), _linha("Cola", "CONFERIR", ["preço não encontrado no texto da página 1"])],
+        mudancas=[Mudanca(classificacao="novo", fornecedor="Madeiras Silva", produto="Cola", preco_novo=Decimal("32")),
+                  Mudanca(classificacao="igual", fornecedor="Madeiras Silva", produto="Painel",
+                          preco_novo=Decimal("189.90"))],
+        tokens_entrada=1000, tokens_saida=200, custo_usd=Decimal("0.004"),
+        processado_em=datetime(2026, 12, 22, 10, 0))
+
+
+def _abrir(tmp_path, resultados):
+    caminho = tmp_path / "saida" / "p.xlsx"
+    escrever_planilha(caminho, resultados)
+    return load_workbook(caminho)
+
+
+def test_abas_e_cabecalho(tmp_path):
+    wb = _abrir(tmp_path, [_resultado()])
+    assert wb.sheetnames == ["Preços", "Mudanças", "Resumo", "Legenda"]
+    assert [c.value for c in wb["Preços"][1]] == COLUNAS_PRECOS
+
+
+def test_preco_e_numero_e_vigencia_e_data(tmp_path):
+    ws = _abrir(tmp_path, [_resultado()])["Preços"]
+    assert float(ws["F2"].value) == 189.9
+    assert ws["F2"].number_format == FORMATO_PRECO
+    assert ws["G2"].value.date() == date(2026, 12, 1)
+
+
+def test_texto_com_igual_nao_vira_formula(tmp_path):
+    celula = _abrir(tmp_path, [_resultado()])["Preços"]["C2"]
+    assert celula.value == FORMULA
+    assert celula.data_type == "s"
+
+
+def test_tabela_com_filtro_e_cabecalho_congelado(tmp_path):
+    ws = _abrir(tmp_path, [_resultado()])["Preços"]
+    assert "Precos" in ws.tables
+    assert ws.freeze_panes == "A2"
+
+
+def test_mudancas_sem_iguais(tmp_path):
+    ws = _abrir(tmp_path, [_resultado()])["Mudanças"]
+    assert ws.max_row == 2
+    assert ws["A2"].value == "novo"
+
+
+def test_resumo(tmp_path):
+    linha = [c.value for c in _abrir(tmp_path, [_resultado()])["Resumo"][2]]
+    assert linha[3:5] == [2, 1]   # Linhas, Para conferir
+    assert linha[7:9] == [1, 1]   # Novos, Iguais
+
+
+def test_recusado_aparece_no_resumo_e_planilha_vazia_nao_quebra(tmp_path):
+    r = ResultadoArquivo(arquivo="x.pdf", sha256="s", caminho="recusado", recusa="não é um PDF",
+                         processado_em=datetime(2026, 12, 22, 10, 0))
+    wb = _abrir(tmp_path, [r])
+    assert "recusado: não é um PDF" in wb["Resumo"]["Q2"].value
+    assert wb["Preços"].max_row == 1
+
+
+def test_exportar_base(tmp_path):
+    caminho = tmp_path / "base.xlsx"
+    escrever_base(caminho, [_linha()])
+    assert load_workbook(caminho).sheetnames == ["Preços", "Legenda"]
