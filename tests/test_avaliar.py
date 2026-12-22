@@ -87,6 +87,26 @@ def test_casos_casa_por_produto_e_por_semelhanca():
     assert (c["certas"], c["a_mais"], c["faltando"]) == (2, 0, 0)
 
 
+def test_casos_variacao_compara_por_partes_e_na_ordem():
+    esperadas = [_esp("P1", "Sofá", "2 lugares / Grade 3", Decimal("10"), Decimal("10")),
+                 _esp("P2", "Sofá", "3 lugares / Grade 2", Decimal("20"), Decimal("20"))]
+    linhas = [_lc("P1", "Sofá", "2 lugares, Grade 3", "10"), _lc("P2", "Sofá", "3 lugares, Grade 2", "20")]
+    c = avaliar.comparar_casos(linhas, esperadas)
+    assert (c["certas"], c["preco_errado"], c["a_mais"]) == (2, 0, 0)
+
+
+def test_casos_codigo_unico_casa_mesmo_com_nome_diferente():
+    esperadas = [_esp("VF-02", "<a href='x'>Abajur Fenda</a>", "", Decimal("415"), Decimal("415"))]
+    c = avaliar.comparar_casos([_lc("VF-02", "Abajur Fenda", "28 × 28 × 50", "415")], esperadas)
+    assert (c["certas"], c["a_mais"], c["erro_silencioso"]) == (1, 0, 0)
+
+
+def test_casos_semelhanca_nao_casa_codigos_diferentes():
+    esperadas = [_esp("P2", "Sofá Teste", "3 lugares / Grade 2", Decimal("20"), Decimal("20"))]
+    c = avaliar.comparar_casos([_lc("P1", "Sofá Teste", "2 lugares, Grade 3", "10")], esperadas)
+    assert (c["certas"], c["preco_errado"], c["a_mais"]) == (0, 0, 1)
+
+
 def _montar_pasta(tmp_path, casos):
     (tmp_path / "g").mkdir()
     for caso in casos:

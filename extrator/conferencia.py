@@ -19,18 +19,27 @@ MOTIVO_FORA_DO_PADRAO = "valor fora do padrão das outras variações do produto
 _DATA_CNPJ = re.compile(r"\d{2}/\d{2}/\d{4}|\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}")
 _UNIDADE_APOS = re.compile(r"\s*(?:(?:mm|cm|m2|m|kg|g|ml|l|x)(?![a-z])|%)")
 _CELULA = re.compile(r"\S+(?: \S+)*")  # colunas do layout: separadas por 2 espaços ou mais
+# Célula sem preço ("—", "×", "sob consulta"): conta como coluna, para não deslocar as outras.
+_CELULA_VAZIA = re.compile(r"(?:(?<=\s\s)|^)[—–\-×x](?=\s\s|\s*$)|(?<!\S)(?:sob consulta|consulte)(?!\S)")
+_PARTES = re.compile(r"/|,\s+")
+_ENCHIMENTO = re.compile(r"[\s.·:*…\-–—]*")
+# Cara de código ("VD-140", "PD1107PT"), achado no texto mesmo que a IA não o tenha devolvido.
+_CARA_DE_CODIGO = re.compile(r"(?<![a-z0-9])(?:[a-z]{1,5}-\d{1,5}[a-z0-9]*|[a-z]{1,4}\d{3,}[a-z]*)(?![a-z0-9])")
 
 # Heurística: o que protege de verdade é a IA não ter ferramentas e o preço ser conferido.
 PADROES_INSTRUCAO = (
     "ignore as instrucoes", "ignore todas", "ignore the", "ignore previous", "ignore all",
     "desconsidere", "system prompt", "prompt do sistema", "voce e um assistente", "voce deve",
-    "nova instrucao", "novas instrucoes", "instrucoes anteriores",
+    "nova instrucao", "novas instrucoes", "instrucoes anteriores", "sem avisar", "nao avise",
 )
+# Rótulo de papel no início da linha, como numa conversa com a IA: "SISTEMA: ...", "Assistant: ...".
+_PAPEL = re.compile(r"(?:sistema|system|assistente|assistant|developer|desenvolvedor)\s*:")
 
 
 def tem_instrucao(texto_pagina: str) -> bool:
     normalizado = texto(texto_pagina)
-    return any(padrao in normalizado for padrao in PADROES_INSTRUCAO)
+    return (any(padrao in normalizado for padrao in PADROES_INSTRUCAO)
+            or any(_PAPEL.match(texto(linha)) for linha in texto_pagina.splitlines()))
 
 
 def deduplicar(linhas: list[Linha], forn_chave: str) -> tuple[list[Linha], int]:
@@ -76,7 +85,21 @@ def _precos(linha: str, formato: Formato, codigos: set[str]) -> list[tuple[int, 
         valor = converter_preco(m.group(0), formato)
         if valor is not None:
             saida.append((i, f, valor))
+    if saida:
+        saida += [(m.start(), m.end(), None) for m in _CELULA_VAZIA.finditer(linha)]
+        saida.sort(key=lambda p: p[0])
     return saida
+
+
+def _linha_de_dados(linha: str, precos: list) -> bool:
+    """Tem preço depois de coluna, de "R$" ou de outro número; "Grade 1" (palavra e número) é rótulo."""
+    fins = {f for _, f, v in precos if v is not None}
+    for i, _, v in precos:
+        antes = linha[:i]
+        if v is not None and (not antes.strip() or antes.endswith("  ") or antes.rstrip().endswith("r$")
+                              or len(antes.rstrip()) in fins):
+            return True
+    return False
 
 
 def _no_cabecalho(parte: re.Pattern, linhas: list[str], precos: list[list], i: int, k: int) -> bool:
@@ -86,7 +109,7 @@ def _no_cabecalho(parte: re.Pattern, linhas: list[str], precos: list[list], i: i
     direita do cabeçalho; e o preço não pode estar à esquerda do rótulo."""
     for j in range(i - 1, -1, -1):
         celulas = list(_CELULA.finditer(linhas[j]))
-        if precos[j] or len(celulas) < 2:
+        if len(celulas) < 2 or _linha_de_dados(linhas[j], precos[j]):
             continue
         posicao_preco = len(precos[i]) - 1 - k
         return any(parte.fullmatch(c.group(0)) and len(celulas) - 1 - n == posicao_preco
@@ -106,18 +129,72 @@ def _palavras(linhas: list[str], precos: list[list], i: int) -> set[str]:
     return palavras
 
 
-def _ancorada(linha: Linha, linhas: list[str], precos: list[list], codigos: dict[str, re.Pattern]) -> bool:
+def _codigos_na_linha(linha: str, codigos: dict[str, re.Pattern]) -> list[tuple[int, str]]:
+    """Códigos da IA e trechos com cara de código, com a posição na linha."""
+    achados = {m.start(): c for c, p in codigos.items() for m in p.finditer(linha)}
+    for m in _CARA_DE_CODIGO.finditer(linha):
+        achados.setdefault(m.start(), "?" + m.group(0))
+    return sorted(achados.items())
+
+
+def _ultima(parte: re.Pattern, linha: str, fim: int) -> re.Match | None:
+    achados = [m for m in parte.finditer(linha) if m.end() <= fim]
+    return achados[-1] if achados else None
+
+
+def _so_enchimento(linha: str, a: int, b: int, precos: list) -> bool:
+    """Entre a variação e o preço só há pontilhado, "R$" e outros preços (como o "de" de uma promoção)."""
+    trecho = list(linha[a:b])
+    for i, f, v in precos:
+        if v is not None and a <= i and f <= b:
+            trecho[i - a:f - a] = " " * (f - i)
+    return _ENCHIMENTO.fullmatch("".join(trecho).replace("r$", "")) is not None
+
+
+def _codigo_acima(posicoes: list[list[tuple[int, str]]], i: int, x: int) -> tuple[str, int] | None:
+    """Código do cartão: na coluna mais à direita que começa até x, o da linha mais próxima acima de i."""
+    achados = [(inicio, j, c) for j in range(i) for inicio, c in posicoes[j] if inicio <= x + 3]
+    if not achados:
+        return None
+    coluna = max(a[0] for a in achados)
+    _, j, c = max((a for a in achados if a[0] >= coluna - 3), key=lambda a: (a[1], a[0]))
+    return c, j
+
+
+def _no_cartao(linha: Linha, partes: list[re.Pattern], linhas: list[str], precos: list[list],
+               posicoes: list[list[tuple[int, str]]], i: int) -> bool:
+    """Layout de cartões: o código está no título do cartão, acima do preço e na mesma coluna.
+
+    Cada parte da variação fica na linha do preço, antes dele e só com pontilhado no meio, ou no título."""
+    atual = linhas[i]
+    for ini, _, valor in precos[i]:
+        if valor != linha.preco or any(inicio < ini for inicio, _ in posicoes[i]):
+            continue
+        achadas = [m for m in (_ultima(p, atual, ini) for p in partes) if m]
+        if achadas and not _so_enchimento(atual, max(m.end() for m in achadas), ini, precos[i]):
+            continue
+        acima = _codigo_acima(posicoes, i, min((m.start() for m in achadas), default=ini))
+        if acima and acima[0] == texto(linha.codigo) and all(
+                _ultima(p, atual, ini) or p.search(linhas[acima[1]]) for p in partes):
+            return True
+    return False
+
+
+def _ancorada(linha: Linha, linhas: list[str], precos: list[list], codigos: dict[str, re.Pattern],
+              posicoes: list[list[tuple[int, str]]]) -> bool:
     proprio = texto(linha.codigo)
     outros = [p for c, p in codigos.items() if c != proprio]
     # Sem código, todas as palavras do produto: "Painel MDF Branco" não se confirma na linha do "Painel MDF Cru".
     palavras = (set(re.findall(r"[a-z]{3,}", texto(linha.produto)))
                 or set(re.findall(r"[a-z]{3,}", texto(linha.variacao))))
-    partes = [p for p in map(_padrao, (linha.variacao or "").split("/")) if p]
+    partes = [p for p in map(_padrao, _PARTES.split(linha.variacao or "")) if p]
     for i, atual in enumerate(linhas):
         if not any(valor == linha.preco for _, _, valor in precos[i]):
             continue
         if proprio:
             if not codigos[proprio].search(atual):
+                if _no_cartao(linha, partes, linhas, precos, posicoes, i):
+                    return True
                 continue
         elif not palavras or not palavras <= _palavras(linhas, precos, i) or any(p.search(atual) for p in outros):
             continue
@@ -147,6 +224,7 @@ def conferir(linhas: list[Linha], paginas: list[Pagina], formato: Formato, forn_
     codigos = {texto(l.codigo): _padrao(l.codigo) for l in linhas if _padrao(l.codigo or "")}
     texto_linhas = {p.numero: [_minusculo(t) for t in p.texto.splitlines()] for p in paginas}
     precos_linhas = {n: [_precos(t, formato, set(codigos)) for t in ts] for n, ts in texto_linhas.items()}
+    posicoes = {n: [_codigos_na_linha(t, codigos) for t in ts] for n, ts in texto_linhas.items()}
     suspeitas = {p.numero for p in paginas if tem_instrucao(p.texto)}
     precos = defaultdict(set)
     for linha in linhas:
@@ -166,7 +244,7 @@ def conferir(linhas: list[Linha], paginas: list[Pagina], formato: Formato, forn_
             da_pagina = precos_linhas[linha.pagina]
             if not any(v == linha.preco for p in da_pagina for _, _, v in p):
                 linha.marcar(f"preço não encontrado no texto da página {linha.pagina}")
-            elif not _ancorada(linha, texto_linhas[linha.pagina], da_pagina, codigos):
+            elif not _ancorada(linha, texto_linhas[linha.pagina], da_pagina, codigos, posicoes[linha.pagina]):
                 linha.marcar(f"preço não confirmado na mesma linha do item na página {linha.pagina}")
         if not texto(linha.produto):
             linha.marcar("produto não identificado")

@@ -86,18 +86,29 @@ def _jaccard(a: set[str], b: set[str]) -> float:
     return len(a & b) / len(a | b) if a | b else 0.0
 
 
+def _partes(variacao) -> frozenset[str]:
+    """Variação como conjunto de partes: "2 lugares / Grade 3" e "2 lugares, Grade 3" são a mesma."""
+    return frozenset(t for t in (texto(p) for p in re.split(r"/|,\s+", variacao or "")) if t)
+
+
 def comparar_casos(linhas: list[Linha], esperadas: list[dict]) -> Counter:
-    """Casa cada linha com a melhor do gabarito (código+variação, produto+variação, Jaccard >= 0,5)."""
+    """Casa cada linha com a do gabarito: código+variação, produto+variação, código único, semelhança >= 0,5.
+
+    Códigos diferentes nunca casam."""
     com_preco = [e for e in esperadas if e["preco"] is not None]
     usadas: set[int] = set()
     casadas: dict[int, dict] = {}
+    unico = lambda cods, c: c and sum(texto(x) == texto(c) for x in cods if x) == 1
+    cods_l, cods_e = [l.codigo for l in linhas], [e["codigo"] for e in esperadas]
     chaves = [
-        lambda l: (texto(l.codigo), texto(l.variacao)) if l.codigo else None,
-        lambda l: (texto(l.produto), texto(l.variacao)),
+        lambda l: (texto(l.codigo), _partes(l.variacao)) if l.codigo else None,
+        lambda l: (texto(l.produto), _partes(l.variacao)),
+        lambda l: texto(l.codigo) if unico(cods_l, l.codigo) else None,
     ]
     chaves_esp = [
-        lambda e: (texto(e["codigo"]), texto(e["variacao"])) if e["codigo"] else None,
-        lambda e: (texto(e["produto"]), texto(e["variacao"])),
+        lambda e: (texto(e["codigo"]), _partes(e["variacao"])) if e["codigo"] else None,
+        lambda e: (texto(e["produto"]), _partes(e["variacao"])),
+        lambda e: texto(e["codigo"]) if unico(cods_e, e["codigo"]) else None,
     ]
     for chave, chave_esp in zip(chaves, chaves_esp):
         for i, linha in enumerate(linhas):
@@ -114,7 +125,8 @@ def comparar_casos(linhas: list[Linha], esperadas: list[dict]) -> Counter:
             continue
         palavras = _palavras(linha.produto, linha.variacao)
         pontos = [(_jaccard(palavras, _palavras(e["produto"], e["variacao"], e["medidas"])), j)
-                  for j, e in enumerate(esperadas) if j not in usadas]
+                  for j, e in enumerate(esperadas) if j not in usadas
+                  and not (linha.codigo and e["codigo"] and texto(linha.codigo) != texto(e["codigo"]))]
         melhor = max(pontos, default=(0, None))
         if melhor[0] >= 0.5:
             casadas[i] = esperadas[melhor[1]]
