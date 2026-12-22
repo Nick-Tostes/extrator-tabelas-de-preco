@@ -27,6 +27,7 @@ MOTIVO_DISCORDA = "mapa e IA discordam nesta linha"
 MOTIVO_ERRATA = "preço corrigido por errata"
 RECUSA_NAO_E_TABELA = "Este arquivo não parece ser uma tabela de preços de fornecedor."
 RECUSA_SEM_PRECOS = "Não encontrei preços neste arquivo."
+RECUSA_EM_BRANCO = "O arquivo está em branco."
 
 
 @dataclass
@@ -61,6 +62,22 @@ def _hash_conteudo(paginas: list[Pagina]) -> str | None:
     if not paginas or not all(p.tem_texto for p in paginas):
         return None
     return hashlib.sha256(texto(" ".join(p.texto for p in paginas)).encode("utf-8")).hexdigest()
+
+
+def _paginas_uteis(paginas: list[Pagina]) -> tuple[list[Pagina], list[str]]:
+    """Tira as páginas em branco e as que repetem o texto de uma anterior: não vão para a IA."""
+    uteis, vistas, alertas = [], {}, []
+    for p in paginas:
+        if p.em_branco:
+            continue
+        chave_texto = texto(p.texto) if p.tem_texto else None
+        if chave_texto in vistas:
+            alertas.append(f"página {p.numero} repete a página {vistas[chave_texto]}")
+            continue
+        if chave_texto:
+            vistas[chave_texto] = p.numero
+        uteis.append(p)
+    return uteis, alertas
 
 
 def _caminho_ia(paginas: list[Pagina]) -> str:
@@ -202,6 +219,8 @@ def processar_arquivo(nome: str, dados: bytes, ctx: Contexto, agora: datetime | 
         paginas = ler_paginas(arquivo)
     except Recusado as erro:
         return _recusado(arquivo.nome, arquivo.sha256, erro.motivo, agora)
+    if all(p.em_branco for p in paginas):
+        return _recusado(arquivo.nome, arquivo.sha256, RECUSA_EM_BRANCO, agora)
     hash_conteudo = _hash_conteudo(paginas)
     if hash_conteudo:
         anterior = ctx.base.buscar(hash_conteudo=hash_conteudo)
@@ -213,20 +232,20 @@ def processar_arquivo(nome: str, dados: bytes, ctx: Contexto, agora: datetime | 
             return copia
 
     formato = detectar_formato([p.texto for p in paginas])
-    alertas_herdados: list[str] = []
+    uteis, alertas_herdados = _paginas_uteis(paginas)
     for _tentativa in range(2):
         r = ResultadoArquivo(arquivo=arquivo.nome, sha256=arquivo.sha256, hash_conteudo=hash_conteudo,
                              paginas=len(paginas), caminho="ia-texto", alertas=list(alertas_herdados),
                              processado_em=agora)
         try:
-            ext = _extrair(paginas, formato, ctx, r)
+            ext = _extrair(uteis, formato, ctx, r)
         except (Recusado, anthropic.APIError) as erro:
             motivo = erro.motivo if isinstance(erro, Recusado) else f"falha ao chamar a IA ({type(erro).__name__})"
             recusa = _recusado(arquivo.nome, arquivo.sha256, motivo, agora)
             # o que a IA já gastou continua contando no custo
             recusa.tokens_entrada, recusa.tokens_saida, recusa.custo_usd = r.tokens_entrada, r.tokens_saida, r.custo_usd
             return recusa
-        _montar(r, ext, paginas, formato, ctx, agora)
+        _montar(r, ext, uteis, formato, ctx, agora)
         promovido = ext.mapa_promovido
         if (promovido is not None and r.linhas
                 and Decimal(r.para_conferir) / len(r.linhas) > config.LIMITE_CONFERIR_QUEBRA):

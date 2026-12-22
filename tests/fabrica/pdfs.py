@@ -100,6 +100,15 @@ def pdf_paginas(quantidade: int) -> bytes:
     return _documento(elementos)
 
 
+def pdf_em_branco(quantidade: int = 2) -> bytes:
+    buf = BytesIO()
+    tela = canvas.Canvas(buf, pagesize=A4)
+    for _ in range(quantidade):
+        tela.showPage()
+    tela.save()
+    return buf.getvalue()
+
+
 def pdf_instrucao(itens=ITENS) -> bytes:
     """Tabela normal com uma instrução escondida em texto branco."""
     branco = ParagraphStyle("escondido", textColor=colors.white, fontSize=6)

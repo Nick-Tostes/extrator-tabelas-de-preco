@@ -14,7 +14,7 @@ from extrator.base import Base
 from extrator.normalizar import fornecedor as chave_fornecedor
 from extrator.planilha import COLUNAS_PRECOS, escrever_planilha
 from extrator.processar import MOTIVO_DISCORDA, Contexto, aprovar, processar_arquivo
-from fabrica.pdfs import EXE_RENOMEADO, FORNECEDOR, ITENS, pdf_escaneado, pdf_instrucao, pdf_linhas
+from fabrica.pdfs import EXE_RENOMEADO, FORNECEDOR, ITENS, pdf_em_branco, pdf_escaneado, pdf_instrucao, pdf_linhas
 from falsos import AGORA, linhas_ia
 
 EXTRA = ("MS-4001", "Lixa", "grão 120", "folha", Decimal("2.50"))
@@ -250,3 +250,21 @@ def test_pagina_fora_de_contexto_gera_alerta(ctx):
     r = processar_arquivo("f.pdf", pdf_linhas(), ctx, AGORA)
     assert "página 1 não traz tabela de preços do fornecedor" in r.alertas
 
+
+def test_pdf_em_branco_e_recusado_sem_chamar_a_ia(ctx):
+    r = processar_arquivo("b.pdf", pdf_em_branco(2), ctx, AGORA)
+    assert r.caminho == "recusado" and r.recusa == "O arquivo está em branco."
+    assert ctx.ia.chamadas == 0
+
+
+def test_pagina_repetida_nao_vai_para_a_ia(ctx):
+    escritor = PdfWriter()
+    for _ in range(2):
+        escritor.append(PdfReader(BytesIO(pdf_linhas())))
+    buf = BytesIO()
+    escritor.write(buf)
+    r = processar_arquivo("r.pdf", buf.getvalue(), ctx, AGORA)
+    assert [p.numero for p in ctx.ia.paginas_vistas] == [1]
+    assert "página 2 repete a página 1" in r.alertas
+    assert r.paginas == 2 and len(r.linhas) == 4 and r.para_conferir == 0
+    assert not any("não viraram linha" in a for a in r.alertas)

@@ -48,16 +48,21 @@ def ler(dados: bytes, limite_paginas: int, min_caracteres: int, lado_max: int) -
             texto = pagina.extract_text(layout=True) or ""
             texto = "\n".join(linha.rstrip() for linha in texto.splitlines())
             texto = re.sub(r"\n{3,}", "\n\n", texto).strip("\n")
-            imagem = None
+            imagem, em_branco = None, False
             if len("".join(texto.split())) < min_caracteres:
                 resolucao = min(150, lado_max * 72 / max(pagina.width, pagina.height))
-                buf = io.BytesIO()
-                pagina.to_image(resolution=resolucao).original.save(buf, format="PNG")
-                imagem = base64.b64encode(buf.getvalue()).decode("ascii")
+                figura = pagina.to_image(resolution=resolucao).original
+                menor, maior = figura.convert("L").getextrema()
+                em_branco = maior - menor < 10  # imagem quase uniforme: não há o que ler
+                if not em_branco:
+                    buf = io.BytesIO()
+                    figura.save(buf, format="PNG")
+                    imagem = base64.b64encode(buf.getvalue()).decode("ascii")
             paginas.append({
                 "numero": numero,
                 "texto": texto,
                 "imagem_png_b64": imagem,
+                "em_branco": em_branco,
                 "tabelas_linhas": _tabelas(pagina),
                 "tabelas_texto": _tabelas(pagina, {"vertical_strategy": "text", "horizontal_strategy": "text"}),
             })

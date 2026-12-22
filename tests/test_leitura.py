@@ -3,7 +3,7 @@ import pytest
 from extrator import config
 from extrator.leitura import ler_paginas
 from extrator.portao import Recusado, validar
-from fabrica.pdfs import CABECALHO, pdf_escaneado, pdf_linhas, pdf_paginas, pdf_senha
+from fabrica.pdfs import CABECALHO, pdf_em_branco, pdf_escaneado, pdf_linhas, pdf_paginas, pdf_senha
 
 
 def _ler(dados):
@@ -22,6 +22,12 @@ def test_escaneado_vira_imagem():
     pagina = _ler(pdf_escaneado())[0]
     assert not pagina.tem_texto
     assert pagina.imagem_png_b64
+
+
+def test_pagina_em_branco_e_marcada():
+    assert [p.em_branco for p in _ler(pdf_em_branco(2))] == [True, True]
+    assert not _ler(pdf_escaneado())[0].em_branco
+    assert not _ler(pdf_linhas())[0].em_branco
 
 
 def test_recusa_senha():

@@ -17,6 +17,7 @@ class Pagina(BaseModel):
     numero: int
     texto: str = ""
     imagem_png_b64: str | None = None
+    em_branco: bool = False
     tabelas_linhas: list[list[list[str]]] = Field(default_factory=list)
     tabelas_texto: list[list[list[str]]] = Field(default_factory=list)
 
