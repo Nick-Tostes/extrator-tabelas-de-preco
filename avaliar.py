@@ -280,20 +280,30 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("pasta", type=Path)
     parser.add_argument("--modelo", default=None)
     parser.add_argument("--saida", type=Path, default=Path("relatorios"))
+    fonte = parser.add_mutually_exclusive_group()
+    fonte.add_argument("--gravar", type=Path, help="grava os pedidos à IA nesta pasta, sem chamar a API")
+    fonte.add_argument("--respostas", type=Path, help="repete as respostas gravadas nesta pasta, sem chamar a API")
     args = parser.parse_args(argv)
 
-    import anthropic
-
     from extrator.ia import ExtratorIA
-    ia = ExtratorIA(anthropic.Anthropic(), args.modelo)
+    if args.gravar or args.respostas:
+        import gravacao
+        cliente = gravacao.ClienteGravador(args.gravar) if args.gravar else gravacao.ClienteGravado(args.respostas)
+    else:
+        import anthropic
+        cliente = anthropic.Anthropic()
+    ia = ExtratorIA(cliente, args.modelo)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         base = Base(Path(tmp) / "base.sqlite")
         try:
             linhas = avaliar(args.pasta, Contexto(base, MapaStore(Path(tmp) / "mapas"), ia))
         finally:
             base.fechar()
-    destino = escrever_relatorio(linhas, args.saida / f"{args.pasta.name}-{ia.modelo}", ia.modelo)
+    sufixo = "-gravacao" if args.gravar else "-respostas-gravadas" if args.respostas else ""
+    destino = escrever_relatorio(linhas, args.saida / f"{args.pasta.name}-{ia.modelo}{sufixo}", ia.modelo)
     print(f"relatório: {destino}")
+    if args.respostas and cliente.faltando:
+        print(f"pedidos sem resposta gravada: {len(set(cliente.faltando))}")
 
 
 if __name__ == "__main__":
