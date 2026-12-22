@@ -103,7 +103,7 @@ como escaneada e vira imagem PNG em resolução limitada. A IA nunca recebe o PD
 documento, porque isso cobra texto **e** imagem de cada página.
 
 **Chamada à IA.**
-- Modelo padrão `claude-sonnet-5-5`, trocável por variável de ambiente. A medição compara com
+- Modelo padrão `claude-sonnet-5-6`, trocável por variável de ambiente. A medição compara com
   `claude-haiku-5-5` em acerto e custo.
 - As páginas vão em lotes de até 5, para limitar o tamanho da resposta. Se a resposta for
   cortada por limite de tokens, o lote é dividido ao meio e tentado de novo. Se mesmo assim

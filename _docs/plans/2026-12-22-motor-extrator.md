@@ -3716,7 +3716,7 @@ Run:
 ```bash
 .venv/Scripts/python avaliar.py dados/prova
 ```
-Expected: `relatorios/prova-claude-sonnet-5-5/relatorio.md`. **Não ajustar o código depois
+Expected: `relatorios/prova-claude-sonnet-5-6/relatorio.md`. **Não ajustar o código depois
 disso sem avisar.** Se houver ajuste, o deck diz que a prova foi vista.
 
 - [ ] **Step 3: Gerar a planilha da entrega**

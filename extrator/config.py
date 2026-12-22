@@ -13,8 +13,9 @@ LADO_MAX_IMAGEM_PX = 1568
 PAGINAS_POR_LOTE = 5
 MAX_TOKENS_RESPOSTA = 16000
 
-# US$ por milhão de tokens (entrada, saída). Conferido na Task 2.
+# US$ por milhão de tokens (entrada, saída). Conferido com a API e a página de preços em 22/12/2026.
 PRECOS_USD_MTOK = {
+    "claude-sonnet-5-6": (Decimal("2"), Decimal("10")),
     "claude-sonnet-5-5": (Decimal("2"), Decimal("10")),
     "claude-haiku-5-5": (Decimal("0.10"), Decimal("0.50")),
 }
@@ -26,7 +27,7 @@ LIMITE_NOME_DESALINHADO = Decimal("0.30")
 
 
 def modelo_padrao() -> str:
-    return os.environ.get("EXTRATOR_MODELO", "claude-sonnet-5-5")
+    return os.environ.get("EXTRATOR_MODELO", "claude-sonnet-5-6")
 
 
 def carregar_env(caminho: Path = Path(".env")) -> None:
