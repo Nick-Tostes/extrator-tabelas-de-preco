@@ -39,6 +39,7 @@ class Linha(BaseModel):
     arquivo: str
     status: Status = "OK"
     motivos: list[str] = Field(default_factory=list)
+    observacao: str | None = None
 
     def marcar(self, motivo: str) -> None:
         self.status = "CONFERIR"

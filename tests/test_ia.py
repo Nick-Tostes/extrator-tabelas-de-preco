@@ -1,12 +1,13 @@
 from decimal import Decimal
 
-from extrator.ia import ExtratorIA, LinhaIA, RespostaIA, custo_usd, montar_conteudo
+from extrator.ia import SISTEMA, ExtratorIA, LinhaIA, RespostaIA, custo_usd, montar_conteudo
 from extrator.modelos import Pagina
 from falsos import ClienteFalso, Resposta
 
 
-def _resposta(*linhas, fornecedor="Madeiras Silva"):
-    return Resposta(RespostaIA(fornecedor=fornecedor, linhas=list(linhas)))
+def _resposta(*linhas, fornecedor="Madeiras Silva", **extra):
+    campos = {"e_tabela_de_precos_de_fornecedor": True, "paginas_fora_de_contexto": [], **extra}
+    return Resposta(RespostaIA(fornecedor=fornecedor, linhas=list(linhas), **campos))
 
 
 def _linha(produto, pagina):
@@ -72,3 +73,32 @@ def test_delimitador_dentro_do_pdf_e_neutralizado():
 def test_custo():
     assert custo_usd("claude-sonnet-5-5", 1_000_000, 100_000) == Decimal("3")
     assert custo_usd("modelo-desconhecido", 10, 10) is None
+
+
+def test_campos_novos_juntam_os_lotes():
+    cliente = ClienteFalso([
+        _resposta(_linha("A", 1), vigencia_inicio="01/12/2026", paginas_fora_de_contexto=[2]),
+        _resposta(valida_ate="31/12/2026", paginas_fora_de_contexto=[7]),
+    ])
+    r = ExtratorIA(cliente).extrair(_paginas(7))
+    assert (r.vigencia_inicio, r.valida_ate) == ("01/12/2026", "31/12/2026")
+    assert r.paginas_fora_de_contexto == [2, 7]
+    assert r.e_tabela
+
+
+def test_nao_e_tabela_so_se_todos_os_lotes_disserem():
+    um = ClienteFalso([_resposta(e_tabela_de_precos_de_fornecedor=False), _resposta()])
+    assert ExtratorIA(um).extrair(_paginas(7)).e_tabela
+    todos = ClienteFalso([_resposta(e_tabela_de_precos_de_fornecedor=False)] * 2)
+    assert not ExtratorIA(todos).extrair(_paginas(7)).e_tabela
+
+
+def test_linha_ia_tem_observacao_e_errata_com_padrao_neutro():
+    linha = _linha("A", 1)
+    assert linha.observacao is None and linha.corrigido_por_errata is False
+
+
+def test_prompt_cita_todos_os_campos_do_formato():
+    for modelo in (RespostaIA, LinhaIA):
+        for campo in modelo.model_fields:
+            assert campo in SISTEMA, campo

@@ -12,7 +12,8 @@ _TOKEN = re.compile(r"\d[\d.,]*\d|\d")
 _UNIDADE = re.compile(r"(\d) (mm|cm|m|m2|m3|kg|g|l|ml|un|pc)\b")
 _SUFIXOS = {"ltda", "me", "epp", "eireli", "sa"}
 _DATA = re.compile(r"(\d{2})/(\d{2})/(\d{4})")
-_VIGENCIA = re.compile(r"(vigencia|valid[ao]|validade|a partir de)\D{0,30}(\d{2}/\d{2}/\d{4})")
+_INICIO = re.compile(r"(a partir de|vigencia|vigente desde)(?:(?!\bate\b)\D){0,30}(\d{2}/\d{2}/\d{4})")
+_FIM = re.compile(r"(valid[ao]s? ate|validade|vence em)\D{0,30}(\d{2}/\d{2}/\d{4})")
 
 
 def texto(valor: str | None) -> str:
@@ -123,6 +124,18 @@ def converter_data(bruto: str | None) -> date | None:
 
 
 def encontrar_vigencia(texto_documento: str) -> date | None:
-    """Data que vem depois de 'vigência', 'válida', 'validade' ou 'a partir de'."""
-    m = _VIGENCIA.search(texto(texto_documento))
+    """Início da vigência: data depois de 'a partir de', 'vigência' ou 'vigente desde'."""
+    m = _INICIO.search(texto(texto_documento))
     return converter_data(m.group(2)) if m else None
+
+
+def encontrar_validade(texto_documento: str) -> date | None:
+    """Fim da validade: data depois de 'válida até', 'validade' ou 'vence em'."""
+    m = _FIM.search(texto(texto_documento))
+    return converter_data(m.group(2)) if m else None
+
+
+def data_confirmada(bruto: str | None, texto_documento: str) -> date | None:
+    """A data dd/mm/aaaa de `bruto`, só se ela estiver escrita no texto do documento."""
+    m = _DATA.search(bruto or "")
+    return converter_data(m.group(0)) if m and m.group(0) in texto_documento else None

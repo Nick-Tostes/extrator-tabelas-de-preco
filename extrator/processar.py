@@ -19,11 +19,14 @@ from extrator.ia import LinhaIA, ResultadoIA, custo_usd
 from extrator.leitura import ler_paginas
 from extrator.mapa import Mapa, Quebra, aplicar, assinatura, mesmas_linhas
 from extrator.modelos import Linha, Pagina, ResultadoArquivo
-from extrator.normalizar import (Formato, cnpj_confirmado, converter_data, converter_preco, detectar_formato,
-                                 encontrar_vigencia, texto)
+from extrator.normalizar import (Formato, cnpj_confirmado, converter_preco, data_confirmada, detectar_formato,
+                                 encontrar_validade, encontrar_vigencia, texto)
 from extrator.portao import Recusado, nome_seguro, validar
 
 MOTIVO_DISCORDA = "mapa e IA discordam nesta linha"
+MOTIVO_ERRATA = "preço corrigido por errata"
+RECUSA_NAO_E_TABELA = "Este arquivo não parece ser uma tabela de preços de fornecedor."
+RECUSA_SEM_PRECOS = "Não encontrei preços neste arquivo."
 
 
 @dataclass
@@ -37,8 +40,10 @@ class Contexto:
 class _Extracao:
     fornecedor: str
     cnpj: str | None
-    vigencia: str | None
+    vigencia_inicio: str | None
     linhas: list[LinhaIA]
+    valida_ate: str | None = None
+    fora_de_contexto: list[int] = field(default_factory=list)
     discordantes: Counter = field(default_factory=Counter)
     mapa_promovido: Mapa | None = None
     parcial: bool = False
@@ -110,8 +115,11 @@ def _extrair(paginas: list[Pagina], formato: Formato, ctx: Contexto, r: Resultad
                              mapa_promovido=mapa)
 
     res = _usar_ia(paginas, ctx, r)
+    if not res.linhas and not res.paginas_falhas:
+        raise Recusado(RECUSA_SEM_PRECOS if res.e_tabela else RECUSA_NAO_E_TABELA)
     cnpj = cnpj_confirmado(res.cnpj, paginas)
-    extracao = _Extracao(res.fornecedor, cnpj, res.vigencia, res.linhas, parcial=bool(res.paginas_falhas))
+    extracao = _Extracao(res.fornecedor, cnpj, res.vigencia_inicio, res.linhas, valida_ate=res.valida_ate,
+                         fora_de_contexto=res.paginas_fora_de_contexto, parcial=bool(res.paginas_falhas))
     if promovido_sem_texto:  # o mapa fica intacto: só roda com texto em todas as páginas
         return extracao
     if mapa is not None:  # em experiência: IA e mapa rodam juntos
@@ -139,16 +147,32 @@ def _extrair(paginas: list[Pagina], formato: Formato, ctx: Contexto, r: Resultad
 
 def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato: Formato,
             ctx: Contexto, agora: datetime) -> None:
-    vigencia = converter_data(ext.vigencia) or encontrar_vigencia("\n".join(p.texto for p in paginas))
+    documento = "\n".join(p.texto for p in paginas)
+    # A data da IA só vale se estiver escrita no texto; senão, vale a que o código achar.
+    inicio = data_confirmada(ext.vigencia_inicio, documento) or encontrar_vigencia(documento)
+    fim = data_confirmada(ext.valida_ate, documento) or encontrar_validade(documento)
     fornecedor = ext.fornecedor.strip()
     forn_chave = ctx.base.resolver_fornecedor(fornecedor, ext.cnpj)
-    linhas = [Linha(fornecedor=fornecedor, cnpj=ext.cnpj, codigo=_limpo(l.codigo), produto=l.produto.strip(),
-                    variacao=_limpo(l.variacao), unidade=_limpo(l.unidade),
-                    preco=converter_preco(l.preco_texto, formato), preco_texto=l.preco_texto,
-                    vigencia=vigencia, pagina=l.pagina, arquivo=r.arquivo)
-              for l in ext.linhas]
+    linhas = []
+    for l in ext.linhas:
+        linha = Linha(fornecedor=fornecedor, cnpj=ext.cnpj, codigo=_limpo(l.codigo), produto=l.produto.strip(),
+                      variacao=_limpo(l.variacao), unidade=_limpo(l.unidade),
+                      preco=converter_preco(l.preco_texto, formato), preco_texto=l.preco_texto,
+                      vigencia=inicio or agora.date(), pagina=l.pagina, arquivo=r.arquivo,
+                      observacao=_limpo(l.observacao))
+        if l.corrigido_por_errata:
+            linha.marcar(MOTIVO_ERRATA)
+        linhas.append(linha)
     linhas, r.descartadas = deduplicar(linhas, forn_chave)
     conferir(linhas, paginas, formato, forn_chave)
+    if fim is not None and fim < agora.date():
+        vencida = f"tabela vencida em {fim:%d/%m/%Y}"
+        for linha in linhas:
+            linha.marcar(vencida)
+        r.alertas.append(vencida)
+    numeros = {p.numero for p in paginas}
+    r.alertas.extend(f"página {n} não traz tabela de preços do fornecedor"
+                     for n in sorted(set(ext.fora_de_contexto)) if n in numeros)
     for linha in linhas:
         if ext.discordantes[(texto(linha.produto), texto(linha.variacao), linha.preco)] > 0:
             linha.marcar(MOTIVO_DISCORDA)
@@ -196,10 +220,12 @@ def processar_arquivo(nome: str, dados: bytes, ctx: Contexto, agora: datetime | 
                              processado_em=agora)
         try:
             ext = _extrair(paginas, formato, ctx, r)
-        except Recusado as erro:
-            return _recusado(arquivo.nome, arquivo.sha256, erro.motivo, agora)
-        except anthropic.APIError as erro:
-            return _recusado(arquivo.nome, arquivo.sha256, f"falha ao chamar a IA ({type(erro).__name__})", agora)
+        except (Recusado, anthropic.APIError) as erro:
+            motivo = erro.motivo if isinstance(erro, Recusado) else f"falha ao chamar a IA ({type(erro).__name__})"
+            recusa = _recusado(arquivo.nome, arquivo.sha256, motivo, agora)
+            # o que a IA já gastou continua contando no custo
+            recusa.tokens_entrada, recusa.tokens_saida, recusa.custo_usd = r.tokens_entrada, r.tokens_saida, r.custo_usd
+            return recusa
         _montar(r, ext, paginas, formato, ctx, agora)
         promovido = ext.mapa_promovido
         if (promovido is not None and r.linhas

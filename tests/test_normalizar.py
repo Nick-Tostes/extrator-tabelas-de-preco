@@ -93,6 +93,21 @@ def test_encontrar_vigencia():
     assert n.encontrar_vigencia("Emitido em 01/12/2026") is None
 
 
+def test_vigencia_separa_inicio_de_fim():
+    assert n.encontrar_vigencia("Vigente desde 05/01/2027") == date(2027, 1, 5)
+    assert n.encontrar_vigencia("Tabela válida até 31/12/2025") is None
+    assert n.encontrar_validade("Tabela válida até 31/12/2025") == date(2025, 12, 31)
+    assert n.encontrar_validade("Validade: 28/02/2027") == date(2027, 2, 28)
+    assert n.encontrar_validade("Vence em 10/03/2027") == date(2027, 3, 10)
+    assert n.encontrar_validade("Tabela válida a partir de 01/12/2026") is None
+
+
+def test_data_confirmada_so_se_estiver_no_texto():
+    assert n.data_confirmada("31/12/2099", "válida a partir de 01/12/2026") is None
+    assert n.data_confirmada("a partir de 01/12/2026", "válida a partir de 01/12/2026") == date(2026, 12, 1)
+    assert n.data_confirmada(None, "01/12/2026") is None
+
+
 def test_cnpj_confirmado_so_se_estiver_no_texto():
     paginas = [Pagina(numero=1, texto="Madeiras Silva CNPJ 12.345.678/0001-90")]
     assert n.cnpj_confirmado("12.345.678/0001-90", paginas) == "12345678000190"

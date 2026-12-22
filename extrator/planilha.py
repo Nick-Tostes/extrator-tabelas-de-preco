@@ -17,7 +17,7 @@ from extrator import VERSAO
 from extrator.modelos import Linha, Mudanca, ResultadoArquivo
 
 COLUNAS_PRECOS = ["Fornecedor", "Código do fornecedor", "Produto", "Variação", "Unidade", "Preço (R$)",
-                  "Vigência", "Status", "Motivo", "Arquivo", "Página"]
+                  "Vigência", "Status", "Motivo", "Observação", "Arquivo", "Página"]
 COLUNAS_MUDANCAS = ["Classificação", "Fornecedor", "Código do fornecedor", "Produto", "Variação",
                     "Preço anterior (R$)", "Preço novo (R$)", "Variação (%)", "Vigência anterior", "Vigência nova"]
 COLUNAS_RESUMO = ["Fornecedor", "Arquivo", "Páginas", "Linhas", "Para conferir", "Caminho", "Estado do mapa",
@@ -80,10 +80,10 @@ def _escrever(ws, nome_tabela: str, colunas: list[str], linhas: list[list], form
 
 def _precos(ws, linhas: list[Linha]) -> None:
     valores = [[l.fornecedor, l.codigo, l.produto, l.variacao, l.unidade, l.preco, l.vigencia, l.status,
-                "; ".join(l.motivos) or None, l.arquivo, l.pagina] for l in linhas]
+                "; ".join(l.motivos) or None, l.observacao, l.arquivo, l.pagina] for l in linhas]
     _escrever(ws, "Precos", COLUNAS_PRECOS, valores, {6: FORMATO_PRECO, 7: FORMATO_DATA})
     if linhas:
-        ws.conditional_formatting.add(f"A2:K{len(linhas) + 1}",
+        ws.conditional_formatting.add(f"A2:L{len(linhas) + 1}",
                                       FormulaRule(formula=['$H2="CONFERIR"'], fill=DESTAQUE))
 
 

@@ -4,11 +4,15 @@ from datetime import date
 from decimal import Decimal
 from io import BytesIO
 
+from openpyxl import load_workbook
 from pypdf import PdfReader, PdfWriter
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.platypus import Paragraph
 
 from extrator.aprendizado import MapaStore
 from extrator.base import Base
 from extrator.normalizar import fornecedor as chave_fornecedor
+from extrator.planilha import COLUNAS_PRECOS, escrever_planilha
 from extrator.processar import MOTIVO_DISCORDA, Contexto, aprovar, processar_arquivo
 from fabrica.pdfs import EXE_RENOMEADO, FORNECEDOR, ITENS, pdf_escaneado, pdf_instrucao, pdf_linhas
 from falsos import AGORA, linhas_ia
@@ -177,3 +181,72 @@ def test_mapa_promovido_nao_roda_com_pagina_sem_texto(ctx):
     r = processar_arquivo("misto.pdf", buf.getvalue(), ctx, AGORA)
     assert r.caminho != "mapa" and ctx.ia.chamadas == antes + 1
     assert [(m.id, m.estado) for m in ctx.mapas.listar()] == [(promovido.id, "promovido")]
+
+
+# --- leitura do documento e regra do preço (C3) ---
+
+def _com_texto(frase):
+    return pdf_linhas(extra=[Paragraph(frase, getSampleStyleSheet()["Normal"])])
+
+
+def test_errata_vira_conferir(ctx):
+    linhas = linhas_ia(ITENS)
+    linhas[0] = linhas[0].model_copy(update={"corrigido_por_errata": True})
+    ctx.ia.linhas = linhas
+    r = processar_arquivo("e.pdf", pdf_linhas(), ctx, AGORA)
+    assert r.linhas[0].status == "CONFERIR" and "preço corrigido por errata" in r.linhas[0].motivos
+    assert all(l.status == "OK" for l in r.linhas[1:])
+
+
+def test_observacao_aparece_na_planilha(ctx, tmp_path):
+    linhas = linhas_ia(ITENS)
+    linhas[0] = linhas[0].model_copy(update={"observacao": "De R$ 210,00"})
+    ctx.ia.linhas = linhas
+    r = processar_arquivo("o.pdf", pdf_linhas(), ctx, AGORA)
+    assert r.linhas[0].observacao == "De R$ 210,00"
+    caminho = tmp_path / "o.xlsx"
+    escrever_planilha(caminho, [r])
+    ws = load_workbook(caminho)["Preços"]
+    coluna = COLUNAS_PRECOS.index("Observação") + 1
+    assert COLUNAS_PRECOS[coluna - 2] == "Motivo"
+    assert ws.cell(row=2, column=coluna).value == "De R$ 210,00"
+
+
+def test_datas_inventadas_pela_ia_sao_ignoradas(ctx):
+    ctx.ia.vigencia_inicio, ctx.ia.valida_ate = "31/12/2099", "01/01/2020"
+    r = processar_arquivo("v.pdf", pdf_linhas(), ctx, AGORA)
+    assert all(l.vigencia == date(2026, 12, 1) for l in r.linhas)
+    assert r.para_conferir == 0 and not any("vencida" in a for a in r.alertas)
+
+
+def test_sem_inicio_a_vigencia_e_a_data_do_processamento(ctx):
+    r = processar_arquivo("s.pdf", pdf_linhas(vigencia=""), ctx, AGORA)
+    assert all(l.vigencia == AGORA.date() for l in r.linhas)
+
+
+def test_tabela_vencida_gera_alerta_e_linhas_para_conferir(ctx):
+    r = processar_arquivo("x.pdf", _com_texto("Tabela válida até 31/12/2025"), ctx, AGORA)
+    assert "tabela vencida em 31/12/2025" in r.alertas
+    assert r.linhas and all("tabela vencida em 31/12/2025" in l.motivos for l in r.linhas)
+
+
+def test_arquivo_que_nao_e_tabela_e_recusado(ctx):
+    ctx.ia.linhas, ctx.ia.e_tabela = [], False
+    r = processar_arquivo("ata.pdf", pdf_linhas(), ctx, AGORA)
+    assert r.caminho == "recusado" and r.recusa == "Este arquivo não parece ser uma tabela de preços de fornecedor."
+    assert ctx.base.buscar(sha=r.sha256) is None and ctx.mapas.listar() == []
+    assert r.tokens_entrada == 1000
+
+
+def test_tabela_sem_linhas_e_recusada(ctx):
+    ctx.ia.linhas = []
+    r = processar_arquivo("v.pdf", pdf_linhas(), ctx, AGORA)
+    assert r.caminho == "recusado" and r.recusa == "Não encontrei preços neste arquivo."
+    assert ctx.base.buscar(sha=r.sha256) is None
+
+
+def test_pagina_fora_de_contexto_gera_alerta(ctx):
+    ctx.ia.paginas_fora_de_contexto = [1]
+    r = processar_arquivo("f.pdf", pdf_linhas(), ctx, AGORA)
+    assert "página 1 não traz tabela de preços do fornecedor" in r.alertas
+
