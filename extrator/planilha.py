@@ -8,6 +8,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
@@ -61,6 +62,8 @@ def _escrever(ws, nome_tabela: str, colunas: list[str], linhas: list[list], form
     for i, valores in enumerate(linhas, start=2):
         for j, valor in enumerate(valores, start=1):
             celula = ws.cell(row=i, column=j)
+            if isinstance(valor, str):
+                valor = ILLEGAL_CHARACTERS_RE.sub("", valor)  # caractere de controle quebra o .xlsx
             celula.value = valor
             if isinstance(valor, str):
                 celula.data_type = "s"  # texto nunca vira fórmula

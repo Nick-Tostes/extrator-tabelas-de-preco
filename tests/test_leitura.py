@@ -31,24 +31,24 @@ def test_pagina_em_branco_e_marcada():
 
 
 def test_recusa_senha():
-    with pytest.raises(Recusado, match="senha"):
+    with pytest.raises(Recusado, match="protegido por senha. Envie uma versão sem senha"):
         _ler(pdf_senha())
 
 
 def test_recusa_paginas_demais(monkeypatch):
     monkeypatch.setattr(config, "LIMITE_PAGINAS", 2)
-    with pytest.raises(Recusado, match="mais de 2 páginas"):
+    with pytest.raises(Recusado, match="O PDF tem mais de 2 páginas, o limite deste sistema"):
         _ler(pdf_paginas(3))
 
 
 def test_tempo_limite(monkeypatch):
     monkeypatch.setattr(config, "TEMPO_LEITURA_S", 0.01)
-    with pytest.raises(Recusado, match="tempo limite"):
+    with pytest.raises(Recusado, match="passou do tempo limite. Envie uma versão mais leve"):
         _ler(pdf_linhas())
 
 
 def test_corrompido():
-    with pytest.raises(Recusado, match="ilegível"):
+    with pytest.raises(Recusado, match="O arquivo está danificado. Envie de novo"):
         _ler(b"%PDF-1.4\nisto nao e um pdf de verdade")
 
 
@@ -57,5 +57,5 @@ def test_saida_corrompida_do_filho_e_recusada(monkeypatch):
         returncode, stdout = 0, b"{nao e json"
 
     monkeypatch.setattr("extrator.leitura.subprocess.run", lambda *a, **k: Saida())
-    with pytest.raises(Recusado, match="corrompido"):
+    with pytest.raises(Recusado, match="O arquivo está danificado. Envie de novo"):
         _ler(pdf_linhas())

@@ -28,6 +28,7 @@ MOTIVO_ERRATA = "preço corrigido por errata"
 RECUSA_NAO_E_TABELA = "Este arquivo não parece ser uma tabela de preços de fornecedor."
 RECUSA_SEM_PRECOS = "Não encontrei preços neste arquivo."
 RECUSA_EM_BRANCO = "O arquivo está em branco."
+RECUSA_FALHA_API = "Não consegui consultar a IA agora. Tente de novo em alguns minutos."
 
 
 @dataclass
@@ -102,7 +103,7 @@ def _limpo(valor: str | None) -> str | None:
 
 def _usar_ia(paginas: list[Pagina], ctx: Contexto, r: ResultadoArquivo) -> ResultadoIA:
     if ctx.ia is None:
-        raise Recusado("este arquivo precisa da IA, e nenhuma chave da Anthropic está configurada")
+        raise Recusado("Este arquivo precisa da IA, e nenhuma chave da Anthropic está configurada.")
     res = ctx.ia.extrair(paginas)
     r.tokens_entrada += res.tokens_entrada
     r.tokens_saida += res.tokens_saida
@@ -240,7 +241,7 @@ def processar_arquivo(nome: str, dados: bytes, ctx: Contexto, agora: datetime | 
         try:
             ext = _extrair(uteis, formato, ctx, r)
         except (Recusado, anthropic.APIError) as erro:
-            motivo = erro.motivo if isinstance(erro, Recusado) else f"falha ao chamar a IA ({type(erro).__name__})"
+            motivo = erro.motivo if isinstance(erro, Recusado) else RECUSA_FALHA_API
             recusa = _recusado(arquivo.nome, arquivo.sha256, motivo, agora)
             # o que a IA já gastou continua contando no custo
             recusa.tokens_entrada, recusa.tokens_saida, recusa.custo_usd = r.tokens_entrada, r.tokens_saida, r.custo_usd

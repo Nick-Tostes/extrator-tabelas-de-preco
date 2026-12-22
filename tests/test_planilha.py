@@ -81,3 +81,10 @@ def test_exportar_base(tmp_path):
     caminho = tmp_path / "base.xlsx"
     escrever_base(caminho, [_linha()])
     assert load_workbook(caminho).sheetnames == ["Preços", "Legenda"]
+
+
+def test_caractere_de_controle_e_removido(tmp_path):
+    ws = _abrir(tmp_path, [ResultadoArquivo(arquivo="a.pdf", sha256="s", caminho="ia-texto",
+                                            linhas=[_linha("Cola\x01PVA")],
+                                            processado_em=datetime(2026, 12, 22, 10, 0))])["Preços"]
+    assert ws["C2"].value == "ColaPVA"

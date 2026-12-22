@@ -12,18 +12,18 @@ def test_aceita_pdf():
 
 
 def test_recusa_vazio():
-    with pytest.raises(Recusado, match="vazio"):
+    with pytest.raises(Recusado, match="O arquivo está vazio"):
         validar("a.pdf", b"")
 
 
 def test_recusa_exe_renomeado():
-    with pytest.raises(Recusado, match="não é um PDF"):
+    with pytest.raises(Recusado, match="não é um PDF válido"):
         validar("tabela.pdf", EXE_RENOMEADO)
 
 
 def test_recusa_acima_do_limite(monkeypatch):
     monkeypatch.setattr(config, "LIMITE_BYTES", 1000)
-    with pytest.raises(Recusado, match="maior que o limite"):
+    with pytest.raises(Recusado, match="passa de .* MB, o limite deste sistema"):
         validar("a.pdf", b"%PDF-1.4" + bytes(2000))
 
 

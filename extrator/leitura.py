@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 from extrator import config
+from extrator._leitor import DANIFICADO
 from extrator.modelos import Pagina
 from extrator.portao import ArquivoAceito, Recusado
 
@@ -21,13 +22,13 @@ def ler_paginas(arquivo: ArquivoAceito) -> list[Pagina]:
     try:
         r = subprocess.run(comando, input=arquivo.dados, capture_output=True, timeout=config.TEMPO_LEITURA_S)
     except subprocess.TimeoutExpired:
-        raise Recusado("leitura do PDF passou do tempo limite") from None
+        raise Recusado("A leitura do PDF passou do tempo limite. Envie uma versão mais leve.") from None
     if r.returncode != 0 or not r.stdout:
-        raise Recusado("PDF ilegível ou corrompido")
+        raise Recusado(DANIFICADO)
     try:
         saida = json.loads(r.stdout)
         if "erro" in saida:
             raise Recusado(saida["erro"])
         return [Pagina(**p) for p in saida["paginas"]]
     except (ValueError, TypeError, KeyError):
-        raise Recusado("PDF ilegível ou corrompido") from None
+        raise Recusado(DANIFICADO) from None

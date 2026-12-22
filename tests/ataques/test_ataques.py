@@ -54,12 +54,12 @@ def test_pdf_com_senha_e_recusado(ctx):
 
 def test_executavel_renomeado_e_recusado(ctx):
     r = processar_arquivo("tabela.pdf", EXE_RENOMEADO, ctx, AGORA)
-    assert r.caminho == "recusado" and r.recusa == "não é um PDF"
+    assert r.caminho == "recusado" and r.recusa == "O arquivo não é um PDF válido."
 
 
 def test_arquivo_grande_demais_e_recusado(ctx, monkeypatch):
     monkeypatch.setattr(config, "LIMITE_BYTES", 1000)
-    assert "maior que o limite" in processar_arquivo("g.pdf", pdf_linhas(), ctx, AGORA).recusa
+    assert "o limite deste sistema" in processar_arquivo("g.pdf", pdf_linhas(), ctx, AGORA).recusa
 
 
 def test_paginas_demais_e_recusado(ctx, monkeypatch):

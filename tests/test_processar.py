@@ -4,6 +4,7 @@ from datetime import date
 from decimal import Decimal
 from io import BytesIO
 
+import anthropic
 from openpyxl import load_workbook
 from pypdf import PdfReader, PdfWriter
 from reportlab.lib.styles import getSampleStyleSheet
@@ -112,7 +113,7 @@ def test_mapa_em_experiencia_que_discorda_e_descartado(ctx):
 
 def test_arquivo_recusado_nao_e_registrado(ctx):
     r = processar_arquivo("tabela.pdf", EXE_RENOMEADO, ctx, AGORA)
-    assert r.caminho == "recusado" and r.recusa == "não é um PDF"
+    assert r.caminho == "recusado" and r.recusa == "O arquivo não é um PDF válido."
     assert ctx.base.buscar(sha=r.sha256) is None
 
 
@@ -120,7 +121,8 @@ def test_sem_chave_de_ia(tmp_path):
     base = Base(tmp_path / "b.sqlite")
     r = processar_arquivo("a.pdf", pdf_linhas(), Contexto(base, MapaStore(tmp_path / "m"), None), AGORA)
     base.fechar()
-    assert r.caminho == "recusado" and "chave" in r.recusa
+    assert r.caminho == "recusado"
+    assert r.recusa == "Este arquivo precisa da IA, e nenhuma chave da Anthropic está configurada."
 
 
 def test_escaneado_vai_inteiro_para_conferencia(ctx):
@@ -268,3 +270,13 @@ def test_pagina_repetida_nao_vai_para_a_ia(ctx):
     assert "página 2 repete a página 1" in r.alertas
     assert r.paginas == 2 and len(r.linhas) == 4 and r.para_conferir == 0
     assert not any("não viraram linha" in a for a in r.alertas)
+
+
+def test_falha_da_api_vira_mensagem_para_a_pessoa(ctx):
+    def falhar(paginas):
+        raise anthropic.APIConnectionError(request=None)
+
+    ctx.ia.extrair = falhar
+    r = processar_arquivo("a.pdf", pdf_linhas(), ctx, AGORA)
+    assert r.caminho == "recusado"
+    assert r.recusa == "Não consegui consultar a IA agora. Tente de novo em alguns minutos."

@@ -10,6 +10,8 @@ import json
 import re
 import sys
 
+DANIFICADO = "O arquivo está danificado. Envie de novo."
+
 
 def _limitar_memoria(limite: int) -> None:
     try:
@@ -39,10 +41,10 @@ def ler(dados: bytes, limite_paginas: int, min_caracteres: int, lado_max: int) -
         pdf = pdfplumber.open(io.BytesIO(dados))
         total = len(pdf.pages)
     except Exception as erro:
-        return {"erro": "PDF protegido por senha" if _eh_senha(erro) else "PDF ilegível ou corrompido"}
+        return {"erro": "O PDF está protegido por senha. Envie uma versão sem senha." if _eh_senha(erro) else DANIFICADO}
     with pdf:
         if total > limite_paginas:
-            return {"erro": f"PDF com mais de {limite_paginas} páginas"}
+            return {"erro": f"O PDF tem mais de {limite_paginas} páginas, o limite deste sistema."}
         paginas = []
         for numero, pagina in enumerate(pdf.pages, start=1):
             texto = pagina.extract_text(layout=True) or ""
@@ -76,9 +78,9 @@ def main() -> None:
     try:
         saida = ler(dados, limite_paginas, min_caracteres, lado_max)
     except MemoryError:
-        saida = {"erro": "PDF exige memória demais"}
+        saida = {"erro": "O PDF exige memória demais para ser lido."}
     except Exception:
-        saida = {"erro": "PDF ilegível ou corrompido"}
+        saida = {"erro": DANIFICADO}
     sys.stdout.write(json.dumps(saida))
 
 

@@ -28,9 +28,9 @@ def nome_seguro(nome: str) -> str:
 
 def validar(nome: str, dados: bytes) -> ArquivoAceito:
     if not dados:
-        raise Recusado("arquivo vazio")
+        raise Recusado("O arquivo está vazio.")
     if len(dados) > config.LIMITE_BYTES:
-        raise Recusado(f"arquivo maior que o limite de {config.LIMITE_BYTES / 1024 / 1024:g} MB")
+        raise Recusado(f"O arquivo passa de {config.LIMITE_BYTES / 1024 / 1024:g} MB, o limite deste sistema.")
     if b"%PDF-" not in dados[:1024]:
-        raise Recusado("não é um PDF")
+        raise Recusado("O arquivo não é um PDF válido.")
     return ArquivoAceito(nome_seguro(nome), dados, hashlib.sha256(dados).hexdigest())
