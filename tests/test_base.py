@@ -1,0 +1,110 @@
+from datetime import date, datetime
+from decimal import Decimal
+
+import pytest
+
+from extrator.base import Base
+from extrator.modelos import Linha, ResultadoArquivo
+
+FORN = "madeiras silva"
+HOJE = date(2026, 12, 22)
+QUANDO = datetime(2026, 12, 22, 11, 0)
+
+
+@pytest.fixture
+def base(tmp_path):
+    b = Base(tmp_path / "base.sqlite")
+    yield b
+    b.fechar()
+
+
+def _linha(produto="Painel", variacao="15 mm", preco="189.90", vigencia=date(2026, 12, 1), codigo=None):
+    return Linha(fornecedor="Madeiras Silva", produto=produto, variacao=variacao, codigo=codigo,
+                 preco=Decimal(preco), preco_texto=preco, vigencia=vigencia, pagina=1, arquivo="a.pdf")
+
+
+def _resultado(linhas, sha="s1", hash_conteudo=None):
+    return ResultadoArquivo(arquivo="a.pdf", sha256=sha, hash_conteudo=hash_conteudo, fornecedor="Madeiras Silva",
+                            caminho="ia-texto", linhas=linhas, processado_em=datetime(2026, 12, 22, 10, 0))
+
+
+def _aprovado(base, linhas, sha):
+    r = _resultado(linhas, sha)
+    r.mudancas = base.classificar(linhas, FORN, HOJE)
+    base.registrar(r)
+    base.aprovar(sha, QUANDO)
+    return r
+
+
+def _versoes(base):
+    return base.con.execute("SELECT COUNT(*) FROM versoes").fetchone()[0]
+
+
+def test_busca_por_arquivo_e_por_conteudo(base):
+    base.registrar(_resultado([], "s1", "h1"))
+    assert base.buscar(sha="s1").repetido
+    assert base.buscar(hash_conteudo="h1").sha256 == "s1"
+    assert base.buscar(sha="outro") is None
+
+
+def test_nada_e_gravado_antes_de_aprovar(base):
+    base.registrar(_resultado([_linha()]))
+    assert base.vigentes() == []
+
+
+def test_item_novo_entra_ao_aprovar(base):
+    r = _aprovado(base, [_linha()], "s1")
+    assert [m.classificacao for m in r.mudancas] == ["novo"]
+    assert len(base.vigentes()) == 1
+
+
+def test_mesmo_item_mesmo_preco_e_igual_e_nao_duplica(base):
+    _aprovado(base, [_linha()], "s1")
+    r = _aprovado(base, [_linha()], "s2")
+    assert [m.classificacao for m in r.mudancas] == ["igual"]
+    assert len(base.vigentes()) == 1 and _versoes(base) == 1
+
+
+def test_preco_novo_com_vigencia_mais_nova_e_alterado(base):
+    _aprovado(base, [_linha()], "s1")
+    r = _aprovado(base, [_linha(preco="199.90", vigencia=date(2027, 1, 1))], "s2")
+    assert r.mudancas[0].classificacao == "alterado"
+    assert r.mudancas[0].preco_anterior == Decimal("189.90")
+    assert base.vigentes()[0].preco == Decimal("199.90")
+    assert _versoes(base) == 2
+
+
+def test_preco_diferente_mesma_vigencia_e_conflito_e_nao_grava(base):
+    _aprovado(base, [_linha()], "s1")
+    linha = _linha(preco="199.90")
+    r = _aprovado(base, [linha], "s2")
+    assert r.mudancas[0].classificacao == "conflito"
+    assert linha.status == "CONFERIR"
+    assert base.vigentes()[0].preco == Decimal("189.90")
+
+
+def test_item_que_sumiu(base):
+    _aprovado(base, [_linha(), _linha(variacao="18 mm", preco="214.50")], "s1")
+    mudancas = base.classificar([_linha()], FORN, HOJE)
+    assert sorted(m.classificacao for m in mudancas) == ["igual", "sumiu"]
+
+
+def test_codigo_identifica_o_item_mesmo_com_nome_diferente(base):
+    _aprovado(base, [_linha(codigo="MS-1")], "s1")
+    assert base.classificar([_linha(codigo="MS-1", produto="Painel MDF")], FORN, HOJE)[0].classificacao == "igual"
+
+
+def test_aprovar_duas_vezes_nao_duplica(base):
+    _aprovado(base, [_linha()], "s1")
+    base.aprovar("s1", QUANDO)
+    assert _versoes(base) == 1
+
+
+def test_aprovar_arquivo_desconhecido(base):
+    with pytest.raises(KeyError):
+        base.aprovar("nao-existe", QUANDO)
+
+
+def test_contar_itens(base):
+    _aprovado(base, [_linha(), _linha(variacao="18 mm")], "s1")
+    assert base.contar_itens(FORN) == 2

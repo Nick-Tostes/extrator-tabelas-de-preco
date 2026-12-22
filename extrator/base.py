@@ -1,0 +1,153 @@
+"""Base de preços em SQLite: arquivos processados, itens e versões de preço.
+
+Nada entra em itens/versões sem aprovação (ver `aprovar`).
+"""
+
+import sqlite3
+from datetime import date, datetime
+from decimal import Decimal
+from pathlib import Path
+
+from extrator.modelos import Linha, Mudanca, ResultadoArquivo
+from extrator.normalizar import chave
+from extrator.normalizar import fornecedor as chave_fornecedor
+
+MOTIVO_CONFLITO_BASE = "conflito com a base: preço diferente para a mesma vigência"
+
+ESQUEMA = """
+CREATE TABLE IF NOT EXISTS arquivos (
+    sha256 TEXT PRIMARY KEY, hash_conteudo TEXT, resultado TEXT NOT NULL, aprovado_em TEXT);
+CREATE INDEX IF NOT EXISTS arquivos_conteudo ON arquivos (hash_conteudo);
+CREATE TABLE IF NOT EXISTS itens (
+    id INTEGER PRIMARY KEY, chave TEXT UNIQUE NOT NULL, fornecedor_chave TEXT NOT NULL,
+    fornecedor TEXT NOT NULL, codigo TEXT, produto TEXT NOT NULL, variacao TEXT, unidade TEXT);
+CREATE TABLE IF NOT EXISTS versoes (
+    id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES itens (id), preco TEXT NOT NULL,
+    vigencia TEXT NOT NULL, arquivo_sha TEXT NOT NULL, gravado_em TEXT NOT NULL);
+"""
+
+
+class Base:
+    def __init__(self, caminho: Path):
+        caminho = Path(caminho)
+        caminho.parent.mkdir(parents=True, exist_ok=True)
+        self.con = sqlite3.connect(str(caminho), check_same_thread=False)
+        self.con.executescript(ESQUEMA)
+
+    def fechar(self) -> None:
+        self.con.close()
+
+    # arquivos ---------------------------------------------------------------
+    def buscar(self, sha: str | None = None, hash_conteudo: str | None = None) -> ResultadoArquivo | None:
+        linha = None
+        if sha:
+            linha = self.con.execute("SELECT resultado, aprovado_em FROM arquivos WHERE sha256 = ?", (sha,)).fetchone()
+        if linha is None and hash_conteudo:
+            linha = self.con.execute("SELECT resultado, aprovado_em FROM arquivos WHERE hash_conteudo = ? LIMIT 1",
+                                     (hash_conteudo,)).fetchone()
+        if linha is None:
+            return None
+        r = ResultadoArquivo.model_validate_json(linha[0])
+        r.aprovado_em = datetime.fromisoformat(linha[1]) if linha[1] else None
+        r.repetido = True
+        return r
+
+    def registrar(self, r: ResultadoArquivo) -> None:
+        with self.con:
+            self.con.execute("INSERT OR REPLACE INTO arquivos (sha256, hash_conteudo, resultado, aprovado_em) "
+                             "VALUES (?, ?, ?, NULL)", (r.sha256, r.hash_conteudo, r.model_dump_json()))
+
+    # itens ------------------------------------------------------------------
+    def _item(self, k: str) -> int | None:
+        linha = self.con.execute("SELECT id FROM itens WHERE chave = ?", (k,)).fetchone()
+        return linha[0] if linha else None
+
+    def _ultima_versao(self, item_id: int) -> tuple[Decimal, date]:
+        preco, vigencia = self.con.execute(
+            "SELECT preco, vigencia FROM versoes WHERE item_id = ? ORDER BY vigencia DESC, id DESC LIMIT 1",
+            (item_id,)).fetchone()
+        return Decimal(preco), date.fromisoformat(vigencia)
+
+    def contar_itens(self, forn_chave: str) -> int:
+        return self.con.execute("SELECT COUNT(*) FROM itens WHERE fornecedor_chave = ?", (forn_chave,)).fetchone()[0]
+
+    def classificar(self, linhas: list[Linha], forn_chave: str, hoje: date) -> list[Mudanca]:
+        """Compara as linhas com a base sem gravar nada. Conflito marca a linha para conferir."""
+        mudancas, chaves = [], set()
+        for linha in linhas:
+            if linha.preco is None:
+                continue
+            k = chave(forn_chave, linha.codigo, linha.produto, linha.variacao)
+            chaves.add(k)
+            vigencia = linha.vigencia or hoje
+            dados = dict(fornecedor=linha.fornecedor, codigo=linha.codigo, produto=linha.produto,
+                         variacao=linha.variacao, preco_novo=linha.preco, vigencia_nova=vigencia)
+            item = self._item(k)
+            if item is None:
+                mudancas.append(Mudanca(classificacao="novo", **dados))
+                continue
+            preco, vigencia_anterior = self._ultima_versao(item)
+            if preco == linha.preco:
+                classificacao = "igual"
+            elif vigencia > vigencia_anterior:
+                classificacao = "alterado"
+            else:
+                classificacao = "conflito"
+                linha.marcar(MOTIVO_CONFLITO_BASE)
+            mudancas.append(Mudanca(classificacao=classificacao, preco_anterior=preco,
+                                    vigencia_anterior=vigencia_anterior, **dados))
+        da_base = self.con.execute("SELECT chave, fornecedor, codigo, produto, variacao, id FROM itens "
+                                   "WHERE fornecedor_chave = ?", (forn_chave,)).fetchall()
+        for k, fornecedor, codigo, produto, variacao, item_id in da_base:
+            if k in chaves:
+                continue
+            preco, vigencia = self._ultima_versao(item_id)
+            mudancas.append(Mudanca(classificacao="sumiu", fornecedor=fornecedor, codigo=codigo, produto=produto,
+                                    variacao=variacao, preco_anterior=preco, vigencia_anterior=vigencia))
+        return mudancas
+
+    def aprovar(self, sha: str, quando: datetime) -> ResultadoArquivo:
+        """Grava na base o que o arquivo traz de novo ou alterado. Idempotente."""
+        r = self.buscar(sha=sha)
+        if r is None:
+            raise KeyError(sha)
+        r.repetido = False
+        if r.aprovado_em is not None:
+            return r
+        forn_chave = chave_fornecedor(r.fornecedor, r.cnpj)
+        hoje = r.processado_em.date()
+        with self.con:
+            for linha in r.linhas:
+                if linha.preco is None or any(m.startswith("conflito") for m in linha.motivos):
+                    continue
+                k = chave(forn_chave, linha.codigo, linha.produto, linha.variacao)
+                vigencia = linha.vigencia or hoje
+                item = self._item(k)
+                if item is None:
+                    item = self.con.execute(
+                        "INSERT INTO itens (chave, fornecedor_chave, fornecedor, codigo, produto, variacao, unidade) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (k, forn_chave, linha.fornecedor, linha.codigo, linha.produto, linha.variacao, linha.unidade),
+                    ).lastrowid
+                else:
+                    preco, vigencia_anterior = self._ultima_versao(item)
+                    if preco == linha.preco or vigencia <= vigencia_anterior:
+                        continue
+                self.con.execute("INSERT INTO versoes (item_id, preco, vigencia, arquivo_sha, gravado_em) "
+                                 "VALUES (?, ?, ?, ?, ?)",
+                                 (item, str(linha.preco), vigencia.isoformat(), sha, quando.isoformat()))
+            self.con.execute("UPDATE arquivos SET aprovado_em = ? WHERE sha256 = ?", (quando.isoformat(), sha))
+        r.aprovado_em = quando
+        return r
+
+    def vigentes(self) -> list[Linha]:
+        """Preço mais recente de cada item da base."""
+        sql = """
+            SELECT i.fornecedor, i.codigo, i.produto, i.variacao, i.unidade, v.preco, v.vigencia
+            FROM itens i
+            JOIN versoes v ON v.id = (SELECT id FROM versoes WHERE item_id = i.id
+                                      ORDER BY vigencia DESC, id DESC LIMIT 1)
+            ORDER BY i.fornecedor, i.produto, i.variacao"""
+        return [Linha(fornecedor=f, codigo=c, produto=p, variacao=v, unidade=u, preco=Decimal(preco),
+                      preco_texto=preco, vigencia=date.fromisoformat(vig), pagina=0, arquivo="base")
+                for f, c, p, v, u, preco, vig in self.con.execute(sql)]
