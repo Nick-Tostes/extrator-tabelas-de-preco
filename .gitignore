@@ -1,0 +1,22 @@
+_scratch/
+.claude/settings.local.json
+.env
+.env.*
+*.key
+*.pem
+.credentials*
+!.env.example
+Thumbs.db
+.DS_Store
+*.tmp
+
+# Dados de teste (modelos, casos reais e o PDF do case) nunca vao para o repositorio
+dados/
+# Mapas aprendidos e saidas geradas
+mapas/
+saida/
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
