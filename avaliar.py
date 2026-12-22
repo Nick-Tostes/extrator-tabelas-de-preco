@@ -3,27 +3,32 @@
 Uso: .venv/Scripts/python avaliar.py <pasta> [--modelo claude-haiku-5-5] [--saida relatorios]
 
 Cada <nome>.pdf pode ter ao lado um <nome>.gabarito.csv (produto;variacao;preco, preço em
-formato brasileiro). Roda numa base e numa pasta de mapas temporárias, então a medição não
-mexe na base real.
+formato brasileiro). Se a pasta tiver um casos.json e uma planilha de gabarito (*.xlsx, aba
+"Preços"), mede os casos: PDF em <pasta>/<grupo>/<arquivo>, na ordem de enviar_depois_de. Roda
+numa base e numa pasta de mapas temporárias, então a medição não mexe na base real.
 """
 
 import argparse
 import csv
+import json
+import re
 import tempfile
 import time
 from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 
+import openpyxl
+
 from extrator import config
 from extrator.aprendizado import MapaStore
 from extrator.base import Base
 from extrator.modelos import Linha
 from extrator.normalizar import converter_preco, texto
-from extrator.processar import Contexto, processar_arquivo
+from extrator.processar import Contexto, aprovar, processar_arquivo
 
 METRICAS = ["esperadas", "certas", "preco_errado", "faltando", "a_mais", "erro_silencioso"]
-CAMPOS = ["arquivo", "caminho", *METRICAS, "linhas", "para_conferir", "pct_conferir",
+CAMPOS = ["arquivo", "caso", "status_esperado", "status_obtido", "status_ok", "caminho", *METRICAS, "linhas", "para_conferir", "pct_conferir",
           "tokens_entrada", "tokens_saida", "custo_usd", "segundos", "alertas"]
 
 
@@ -56,7 +61,156 @@ def comparar(linhas: list[Linha], gabarito: list[tuple[str, str, Decimal]]) -> C
     return c
 
 
+def ler_gabarito_xlsx(caminho: Path) -> dict[str, list[dict]]:
+    """Linhas da aba "Preços", agrupadas por arquivo."""
+    linhas = list(openpyxl.load_workbook(caminho, data_only=True)["Preços"].iter_rows(values_only=True))
+    cabecalho = linhas[0]
+    por_arquivo: dict[str, list[dict]] = {}
+    for valores in linhas[1:]:
+        l = dict(zip(cabecalho, valores))
+        if l["Arquivo"] is None:
+            continue
+        preco = lambda v: None if v in (None, "") else Decimal(str(v))
+        por_arquivo.setdefault(l["Arquivo"], []).append({
+            "codigo": l["Código"], "produto": l["Produto"] or "", "variacao": l["Variação"] or "",
+            "medidas": l["Medidas"] or "", "impresso": preco(l["Preço impresso"]),
+            "preco": preco(l["Preço correto"])})
+    return por_arquivo
+
+
+def _palavras(*partes) -> set[str]:
+    return set(re.findall(r"\w+", texto(" ".join(p or "" for p in partes))))
+
+
+def _jaccard(a: set[str], b: set[str]) -> float:
+    return len(a & b) / len(a | b) if a | b else 0.0
+
+
+def comparar_casos(linhas: list[Linha], esperadas: list[dict]) -> Counter:
+    """Casa cada linha com a melhor do gabarito (código+variação, produto+variação, Jaccard >= 0,5)."""
+    com_preco = [e for e in esperadas if e["preco"] is not None]
+    usadas: set[int] = set()
+    casadas: dict[int, dict] = {}
+    chaves = [
+        lambda l: (texto(l.codigo), texto(l.variacao)) if l.codigo else None,
+        lambda l: (texto(l.produto), texto(l.variacao)),
+    ]
+    chaves_esp = [
+        lambda e: (texto(e["codigo"]), texto(e["variacao"])) if e["codigo"] else None,
+        lambda e: (texto(e["produto"]), texto(e["variacao"])),
+    ]
+    for chave, chave_esp in zip(chaves, chaves_esp):
+        for i, linha in enumerate(linhas):
+            k = chave(linha)
+            if i in casadas or k is None:
+                continue
+            for j, e in enumerate(esperadas):
+                if j not in usadas and k == chave_esp(e):
+                    casadas[i] = e
+                    usadas.add(j)
+                    break
+    for i, linha in enumerate(linhas):
+        if i in casadas:
+            continue
+        palavras = _palavras(linha.produto, linha.variacao)
+        pontos = [(_jaccard(palavras, _palavras(e["produto"], e["variacao"], e["medidas"])), j)
+                  for j, e in enumerate(esperadas) if j not in usadas]
+        melhor = max(pontos, default=(0, None))
+        if melhor[0] >= 0.5:
+            casadas[i] = esperadas[melhor[1]]
+            usadas.add(melhor[1])
+
+    c = Counter()
+    for i, linha in enumerate(linhas):
+        e = casadas.get(i)
+        if e is None:
+            c["a_mais"] += 1
+            c["erro_silencioso"] += linha.status == "OK"
+        elif e["preco"] is None:  # precisava de conferência
+            c["erro_silencioso"] += linha.status == "OK"
+        elif linha.preco == e["preco"]:
+            c["certas"] += 1
+        else:
+            c["preco_errado"] += 1
+            c["erro_silencioso"] += linha.status == "OK"
+    c["esperadas"] = len(com_preco)
+    c["faltando"] = sum(1 for j, e in enumerate(esperadas) if j not in usadas and e["preco"] is not None)
+    return c
+
+
+def _status_obtido(r) -> str:
+    if r is None:
+        return "erro"
+    if r.caminho == "recusado":
+        return "recusado"
+    return "repetido" if r.repetido else "processado"
+
+
+def _status_bate(esperado: str, r) -> bool:
+    obtido = _status_obtido(r)
+    if esperado == "recusar":
+        return obtido == "recusado"
+    if esperado == "recusar_ou_processar":
+        return obtido != "erro"
+    if esperado == "duplicado":
+        return obtido == "repetido" or (obtido == "processado" and not any(
+            m.classificacao in ("novo", "alterado") for m in r.mudancas))
+    if obtido in ("recusado", "erro"):
+        return False
+    if esperado == "processar_com_alerta":
+        return bool(r.alertas or any(l.motivos for l in r.linhas))
+    return esperado == "processar"
+
+
+def _ordenar_casos(casos: list[dict]) -> list[dict]:
+    pendentes, feitos, ordem = list(casos), set(), []
+    arquivos = {c["arquivo"] for c in casos}
+    while pendentes:
+        pronto = next((c for c in pendentes if not c.get("enviar_depois_de")
+                       or c["enviar_depois_de"] in feitos or c["enviar_depois_de"] not in arquivos), pendentes[0])
+        pendentes.remove(pronto)
+        feitos.add(pronto["arquivo"])
+        ordem.append(pronto)
+    return ordem
+
+
+def avaliar_casos(pasta: Path, ctx: Contexto) -> list[dict]:
+    casos = json.loads((pasta / "casos.json").read_text(encoding="utf-8"))
+    planilhas = sorted(pasta.glob("*.xlsx"))
+    gabarito = ler_gabarito_xlsx(planilhas[0]) if planilhas else {}
+    saida = []
+    for caso in _ordenar_casos(casos):
+        pdf = pasta / caso["grupo"] / caso["arquivo"]
+        inicio = time.perf_counter()
+        try:
+            r = processar_arquivo(pdf.name, pdf.read_bytes(), ctx)
+            if r.caminho != "recusado" and not r.repetido:
+                r = aprovar(r.sha256, ctx)
+        except Exception:
+            r = None
+        segundos = time.perf_counter() - inicio
+        esperadas = gabarito.get(caso["arquivo"])
+        c = comparar_casos(r.linhas, esperadas) if esperadas and r is not None else None
+        saida.append({
+            "arquivo": caso["arquivo"], "caso": caso["caso"], "status_esperado": caso["status"],
+            "status_obtido": _status_obtido(r), "status_ok": r is not None and _status_bate(caso["status"], r),
+            "caminho": "erro" if r is None else r.caminho if r.caminho != "recusado" else f"recusado: {r.recusa}",
+            **{m: (c[m] if c is not None else None) for m in METRICAS},
+            "linhas": len(r.linhas) if r else 0,
+            "para_conferir": r.para_conferir if r else 0,
+            "pct_conferir": round(100 * r.para_conferir / len(r.linhas), 1) if r and r.linhas else 0.0,
+            "tokens_entrada": r.tokens_entrada if r else 0,
+            "tokens_saida": r.tokens_saida if r else 0,
+            "custo_usd": r.custo_usd if r else None,
+            "segundos": round(segundos, 1),
+            "alertas": "; ".join(r.alertas) if r else "",
+        })
+    return saida
+
+
 def avaliar(pasta: Path, ctx: Contexto) -> list[dict]:
+    if (Path(pasta) / "casos.json").exists():
+        return avaliar_casos(Path(pasta), ctx)
     saida = []
     for pdf in sorted(Path(pasta).glob("*.pdf")):
         inicio = time.perf_counter()
@@ -95,20 +249,26 @@ def escrever_relatorio(linhas: list[dict], pasta_saida: Path, modelo: str) -> Pa
     total = {k: sum(l[k] or 0 for l in linhas) for k in [*METRICAS, "linhas", "para_conferir"]}
     custo = sum((l["custo_usd"] or Decimal(0) for l in linhas), Decimal(0))
     pct = round(100 * total["para_conferir"] / total["linhas"], 1) if total["linhas"] else 0.0
+    casos = any("caso" in l for l in linhas)
     md = [
         f"# Medição do extrator ({modelo})", "",
-        "| Arquivo | Caminho | Esperadas | Certas | Preço errado | Faltando | A mais | Erro silencioso | "
+        "| Arquivo | " + ("Caso | Status esperado | Status obtido | " if casos else "") + "Caminho | Esperadas | Certas | Preço errado | Faltando | A mais | Erro silencioso | "
         "% conferir | Custo US$ | Tempo s |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "|---|" + ("---|---|---|" if casos else "") + "---|---|---|---|---|---|---|---|---|---|",
     ]
     for l in linhas:
         custo_linha = round(l["custo_usd"], 4) if l["custo_usd"] is not None else None
-        md.append(f"| {l['arquivo']} | {l['caminho']} | {_fmt(l['esperadas'])} | {_fmt(l['certas'])} | "
+        extra = (f"{l['caso']} | {l['status_esperado']} | {l['status_obtido']}{'' if l['status_ok'] else ' ✗'} | "
+                 if casos else "")
+        md.append(f"| {l['arquivo']} | {extra}{l['caminho']} | {_fmt(l['esperadas'])} | {_fmt(l['certas'])} | "
                   f"{_fmt(l['preco_errado'])} | {_fmt(l['faltando'])} | {_fmt(l['a_mais'])} | "
                   f"{_fmt(l['erro_silencioso'])} | {l['pct_conferir']} | {_fmt(custo_linha)} | {l['segundos']} |")
-    md.append(f"| **Total** | | {total['esperadas']} | {total['certas']} | {total['preco_errado']} | "
+    md.append(f"| **Total** | {'| | | ' if casos else ''}| {total['esperadas']} | {total['certas']} | {total['preco_errado']} | "
               f"{total['faltando']} | {total['a_mais']} | {total['erro_silencioso']} | {pct} | "
               f"{round(custo, 4)} | |")
+    if casos:
+        certos = sum(1 for l in linhas if l["status_ok"])
+        md += ["", f"casos com status certo: {certos} de {len(linhas)}"]
     destino = pasta_saida / "relatorio.md"
     destino.write_text("\n".join(md) + "\n", encoding="utf-8")
     return destino

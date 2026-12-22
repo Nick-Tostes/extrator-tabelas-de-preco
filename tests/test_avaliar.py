@@ -37,3 +37,90 @@ def test_avaliar_sem_gabarito_mede_so_custo_e_conferencia(tmp_path, ctx):
     (tmp_path / "t.pdf").write_bytes(pdf_linhas())
     linha = avaliar.avaliar(tmp_path, ctx)[0]
     assert linha["certas"] is None and linha["linhas"] == 4
+
+
+# --- medição no formato de casos.json + gabarito .xlsx ---
+
+import json
+
+import openpyxl
+
+COLUNAS = ["Arquivo", "Página", "Código", "Produto", "Variação", "Medidas", "Unidade", "Moeda",
+           "Preço impresso", "Preço correto", "Situação", "Observação"]
+
+
+def _esp(codigo, produto, variacao, impresso, correto):
+    return {"codigo": codigo, "produto": produto, "variacao": variacao, "medidas": "",
+            "impresso": impresso, "preco": correto}
+
+
+def _lc(codigo, produto, variacao, preco, status="OK"):
+    return Linha(fornecedor="F", codigo=codigo, produto=produto, variacao=variacao, preco=Decimal(preco),
+                 preco_texto=preco, pagina=1, arquivo="a.pdf", status=status)
+
+
+def test_casos_preco_errado_com_ok_e_silencioso():
+    esperadas = [_esp("A1", "Painel", "15 mm", Decimal("10"), Decimal("10")),
+                 _esp("A2", "Cola", "", Decimal("5"), Decimal("5"))]
+    c = avaliar.comparar_casos([_lc("A1", "Painel", "15 mm", "99"), _lc("A2", "Cola", None, "5")], esperadas)
+    assert (c["certas"], c["preco_errado"], c["erro_silencioso"], c["faltando"]) == (1, 1, 1, 0)
+
+
+def test_casos_mesma_linha_com_conferir_nao_e_silenciosa():
+    esperadas = [_esp("A1", "Painel", "15 mm", Decimal("10"), Decimal("10"))]
+    c = avaliar.comparar_casos([_lc("A1", "Painel", "15 mm", "99", "CONFERIR")], esperadas)
+    assert c["preco_errado"] == 1 and c["erro_silencioso"] == 0
+
+
+def test_casos_linha_que_precisava_de_conferencia():
+    esperadas = [_esp(None, "Tinta", "1 L", Decimal("7"), None)]
+    assert avaliar.comparar_casos([_lc(None, "Tinta", "1 L", "7")], esperadas)["erro_silencioso"] == 1
+    c = avaliar.comparar_casos([_lc(None, "Tinta", "1 L", "7", "CONFERIR")], esperadas)
+    assert c["erro_silencioso"] == 0 and c["a_mais"] == 0 and c["esperadas"] == 0
+
+
+def test_casos_casa_por_produto_e_por_semelhanca():
+    esperadas = [_esp("X", "Painel MDF Branco", "15 mm", Decimal("1"), Decimal("1")),
+                 _esp("Y", "Fita de borda branca", "22 mm", Decimal("2"), Decimal("2"))]
+    linhas = [_lc(None, "painel mdf branco", "15mm", "1"), _lc(None, "Fita borda branca 22 mm", None, "2")]
+    c = avaliar.comparar_casos(linhas, esperadas)
+    assert (c["certas"], c["a_mais"], c["faltando"]) == (2, 0, 0)
+
+
+def _montar_pasta(tmp_path, casos):
+    (tmp_path / "g").mkdir()
+    for caso in casos:
+        (tmp_path / "g" / caso["arquivo"]).write_bytes(caso.pop("_pdf"))
+    (tmp_path / "casos.json").write_text(json.dumps(casos), encoding="utf-8")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Preços"
+    ws.append(COLUNAS)
+    for c, p, v, u, preco in ITENS:
+        ws.append(["b.pdf", 1, c, p, v, None, u, "BRL", float(preco), float(preco), "ok", None])
+    wb.save(tmp_path / "Gabarito.xlsx")
+
+
+def _caso(arquivo, caso, status, depois="", **extra):
+    return {"grupo": "g", "arquivo": arquivo, "caso": caso, "status": status, "motivo": "", "enviar_depois_de": depois,
+            "linhas_esperadas": 4, "_pdf": extra.get("pdf", pdf_linhas()), **{k: v for k, v in extra.items() if k != "pdf"}}
+
+
+def test_casos_ordem_duplicado_e_status(tmp_path, ctx):
+    casos = [_caso("b.pdf", "DU", "duplicado", depois="a.pdf"),
+             _caso("a.pdf", "P1", "processar"),
+             _caso("c.pdf", "R1", "recusar", pdf=b"nao e pdf")]
+    _montar_pasta(tmp_path, casos)
+    # a.pdf e b.pdf têm o mesmo conteúdo; o gabarito é do arquivo "b.pdf"
+    r = {l["caso"]: l for l in avaliar.avaliar(tmp_path, ctx)}
+    assert list(r) == ["P1", "DU", "R1"]  # a.pdf antes de b.pdf, que depende dele
+    assert r["P1"]["status_ok"] and r["DU"]["status_ok"] and r["R1"]["status_ok"]
+    assert r["DU"]["status_obtido"] == "repetido"
+
+
+def test_casos_status_errado_e_relatorio(tmp_path, ctx):
+    _montar_pasta(tmp_path, [_caso("a.pdf", "P1", "recusar")])
+    linhas = avaliar.avaliar(tmp_path, ctx)
+    assert not linhas[0]["status_ok"]
+    texto = avaliar.escrever_relatorio(linhas, tmp_path / "rel", "m").read_text(encoding="utf-8")
+    assert "P1" in texto and "casos com status certo: 0 de 1" in texto
