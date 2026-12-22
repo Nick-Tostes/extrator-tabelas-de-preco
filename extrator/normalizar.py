@@ -40,7 +40,7 @@ def fornecedor(nome: str | None, cnpj: str | None = None) -> str:
 def chave(fornecedor_chave: str, codigo: str | None, produto: str, variacao: str | None) -> str:
     """Chave do item: pelo código do fornecedor quando existe, senão por produto e variação."""
     if codigo and texto(codigo):
-        return f"{fornecedor_chave}|c|{texto(codigo)}"
+        return f"{fornecedor_chave}|c|{texto(codigo)}|{texto(variacao)}"
     return f"{fornecedor_chave}|p|{texto(produto)}|{texto(variacao)}"
 
 
@@ -79,14 +79,26 @@ def parece_preco(token: str, formato: Formato) -> bool:
 
 
 def detectar_formato(textos: list[str]) -> Formato:
+    """Conta só evidência forte de preço: moeda com centavos ou milhar com centavos. Medida não conta."""
     junto = "\n".join(textos)
-    us = len(re.findall(r"\d,\d{3}\.\d{2}\b", junto)) + len(
-        re.findall(r"(?<![\d,.])\d+\.\d{2}(?![\d,])", junto)
+    br = len(re.findall(r"R\$\s*\d[\d.]*,\d{2}(?!\d)", junto)) + len(
+        re.findall(r"(?<![\d.,])\d{1,3}(?:\.\d{3})+,\d{2}(?!\d)", junto)
     )
-    br = len(re.findall(r"\d\.\d{3},\d{2}\b", junto)) + len(
-        re.findall(r"(?<![\d,.])\d+,\d{2}(?![\d.])", junto)
+    us = len(re.findall(r"(?<!R)\$\s*\d[\d,]*\.\d{2}(?!\d)", junto)) + len(
+        re.findall(r"(?<![\d.,])\d{1,3}(?:,\d{3})+\.\d{2}(?!\d)", junto)
     )
-    return "us" if us > br else "br"
+    return "us" if us > br and us > 0 else "br"
+
+
+def separador_suspeito(preco_texto: str | None, formato: Formato) -> bool:
+    """O número do preço usa o separador decimal do outro formato (ex.: 189.90 num documento br)."""
+    m = _TOKEN.search(preco_texto or "")
+    if not m:
+        return False
+    t = m.group(0)
+    if formato == "br":
+        return "," not in t and bool(re.search(r"\.\d{1,2}$", t))
+    return bool(re.search(r",\d{2}$", t))
 
 
 def converter_data(bruto: str | None) -> date | None:

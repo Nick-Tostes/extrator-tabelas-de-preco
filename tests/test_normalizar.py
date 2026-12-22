@@ -29,7 +29,8 @@ def test_fornecedor_sem_sufixo_societario():
 
 
 def test_chave_por_codigo_e_por_produto():
-    assert n.chave("f", "MS-1", "Qualquer", None) == "f|c|ms-1"
+    assert n.chave("f", "MS-1", "Qualquer", None) == "f|c|ms-1|"
+    assert n.chave("f", "MS-1", "Qualquer", "18 mm") == "f|c|ms-1|18mm"
     assert n.chave("f", None, "Painel", "15 mm") == n.chave("f", "", "painel", "15mm")
 
 
@@ -64,6 +65,20 @@ def test_numeros_e_parece_preco():
 def test_detectar_formato():
     assert n.detectar_formato(["R$ 1.234,56 e 99,90"]) == "br"
     assert n.detectar_formato(["$1,234.56 and 99.90"]) == "us"
+
+
+def test_detectar_formato_ignora_medidas():
+    assert n.detectar_formato(["Chapa MDF 2.75 x 1.85 m  1.20 m  R$ 189,90"]) == "br"
+    assert n.detectar_formato(["Chapa 2.75 x 1.85 e 3.10 x 2.20"]) == "br"
+
+
+def test_separador_suspeito():
+    assert n.separador_suspeito("R$ 189.90", "br")
+    assert n.separador_suspeito("12.5", "br")
+    assert not n.separador_suspeito("1.234", "br")
+    assert not n.separador_suspeito("R$ 1.234,56", "br")
+    assert n.separador_suspeito("$189,90", "us")
+    assert not n.separador_suspeito("$1,234.56", "us")
 
 
 def test_converter_data():

@@ -73,3 +73,142 @@ def test_cobertura_acha_preco_que_nao_virou_linha():
 def test_cobertura_ignora_numero_que_faz_parte_da_variacao():
     pagina = Pagina(numero=1, texto="Painel 2,75 x 1,83 m   R$ 189,90 " + "x" * 10)
     assert cobertura([_linha(variacao="2,75 x 1,83 m")], [pagina], "br") == []
+
+
+# Página como o pdfplumber devolve em layout: cabeçalho com CNPJ e data, tabela em linhas.
+TABELA = Pagina(numero=1, texto="""                             Madeiras    Silva Ltda
+
+           CNPJ 12.345.678/0001-90
+           Tabela válida a partir de 01/12/2026
+
+                    Código Produto       Variação Unidade Preço
+
+                    MS-1001 Painel MDF Branco 15 mm chapa R$ 189,90
+                    MS-1002 Painel MDF Branco 18 mm chapa R$ 214,50
+                    MS-2001 Compensado Naval 10 mm chapa R$ 1.234,56
+
+                    MS-3001 Cola PVA     1 kg   un     R$ 32,00""")
+
+CERTAS = [
+    ("MS-1001", "Painel MDF Branco", "15 mm", "189.90", "R$ 189,90"),
+    ("MS-1002", "Painel MDF Branco", "18 mm", "214.50", "R$ 214,50"),
+    ("MS-2001", "Compensado Naval", "10 mm", "1234.56", "R$ 1.234,56"),
+    ("MS-3001", "Cola PVA", "1 kg", "32.00", "R$ 32,00"),
+]
+
+
+def _certas():
+    return [_linha(codigo=c, produto=p, variacao=v, preco=pr, preco_texto=t) for c, p, v, pr, t in CERTAS]
+
+
+def test_so_passa_o_preco_ancorado_na_linha_do_item():
+    certas = _certas()
+    erradas = [
+        _linha(produto="Produto Fantasma", preco="189.90", preco_texto="R$ 189,90"),
+        _linha(produto="Painel MDF Branco", variacao="15 mm", preco="214.50", preco_texto="R$ 214,50"),
+        _linha(produto="Cola PVA", preco="90", preco_texto="90"),
+        _linha(produto="Item X", preco="12", preco_texto="12"),
+        _linha(produto="Item Y", preco="1001", preco_texto="1001"),
+    ]
+    conferir(certas + erradas, [TABELA], "br", "f")
+    assert [l.status for l in certas] == ["OK"] * 4
+    assert [l.status for l in erradas] == ["CONFERIR"] * 5
+
+
+def test_codigo_de_outra_linha_impede_ancoragem():
+    linha = _linha(produto="Painel MDF Branco", variacao="18 mm", preco="214.50", preco_texto="R$ 214,50",
+                   codigo="MS-1001")
+    conferir([linha] + _certas()[2:], [TABELA], "br", "f")
+    assert "preço não confirmado na mesma linha do item na página 1" in linha.motivos
+
+
+def test_data_cnpj_e_codigo_nao_valem_como_preco():
+    pagina = Pagina(numero=1, texto="Cola PVA Item X Item Y  MS-1001  CNPJ 12.345.678/0001-90  em 01/12/2026")
+    linhas = [_linha(produto="Cola PVA", preco="90", preco_texto="90"),
+              _linha(produto="Item X", preco="12", preco_texto="12"),
+              _linha(produto="Item Y", preco="1001", preco_texto="1001")]
+    conferir(linhas, [pagina], "br", "f")
+    assert [l.status for l in linhas] == ["CONFERIR"] * 3
+
+
+def test_numero_seguido_de_unidade_nao_vale_como_preco():
+    pagina = Pagina(numero=1, texto="Painel MDF   2,75 x 1,85 m   espessura 15 mm   R$ 189,90")
+    for preco, preco_texto in (("2.75", "2,75"), ("1.85", "1,85"), ("15", "15")):
+        linha = _linha(produto="Painel MDF", preco=preco, preco_texto=preco_texto)
+        conferir([linha], [pagina], "br", "f")
+        assert linha.status == "CONFERIR"
+
+
+MATRIZ = Pagina(numero=1, texto="Tabela de painéis\n\nProduto  15 mm  18 mm\nPainel  189,90  214,50")
+
+
+def test_matriz_confere_pela_coluna_do_cabecalho():
+    a = _linha(variacao="15 mm", preco="189.90", preco_texto="R$ 189,90")
+    b = _linha(variacao="18 mm", preco="214.50", preco_texto="R$ 214,50")
+    conferir([a, b], [MATRIZ], "br", "f")
+    assert a.status == b.status == "OK"
+
+
+def test_matriz_com_preco_na_coluna_errada():
+    linha = _linha(variacao="15 mm", preco="214.50", preco_texto="R$ 214,50")
+    conferir([linha], [MATRIZ], "br", "f")
+    assert linha.motivos == ["preço não confirmado na mesma linha do item na página 1"]
+
+
+def test_matriz_deslocada_como_no_layout_do_pdfplumber():
+    # Em layout, o texto das linhas escorrega para a direita do cabeçalho.
+    pagina = Pagina(numero=1, texto=(
+        "                       Produto       15 mm   18 mm   25 mm\n\n"
+        "                       Painel MDF Branco R$ 189,90 R$ 214,50 R$ 289,00\n"
+        "                       Painel MDF Cru R$ 149,90 R$ 169,90 R$ 229,00"))
+    certas = [_linha(produto="Painel MDF Branco", variacao="18 mm", preco="214.50", preco_texto="R$ 214,50"),
+              _linha(produto="Painel MDF Cru", variacao="25 mm", preco="229.00", preco_texto="R$ 229,00")]
+    errada = _linha(produto="Painel MDF Cru", variacao="18 mm", preco="149.90", preco_texto="R$ 149,90")
+    conferir(certas + [errada], [pagina], "br", "f")
+    assert [l.status for l in certas] == ["OK", "OK"]
+    assert errada.status == "CONFERIR"
+
+
+def test_mesmo_codigo_com_duas_variacoes_nao_e_conflito():
+    pagina = Pagina(numero=1, texto="MS-1 Painel 15 mm R$ 189,90\nMS-1 Painel 18 mm R$ 214,50")
+    a = _linha(codigo="MS-1", variacao="15 mm", preco="189.90", preco_texto="R$ 189,90")
+    b = _linha(codigo="MS-1", variacao="18 mm", preco="214.50", preco_texto="R$ 214,50")
+    conferir([a, b], [pagina], "br", "f")
+    assert a.status == b.status == "OK"
+
+
+def test_separador_incompativel_com_o_formato():
+    pagina = Pagina(numero=1, texto="Painel MDF 15 mm    R$ 189.90 " + "x" * 10)
+    linha = _linha(preco="18990", preco_texto="R$ 189.90")
+    conferir([linha], [pagina], "br", "f")
+    assert "separador decimal incompatível com o formato do documento" in linha.motivos
+
+
+def test_valor_fora_do_padrao_das_variacoes():
+    pagina = Pagina(numero=1, texto="Porta 60 cm R$ 12.990,00\nPorta 70 cm R$ 13.450,00\n"
+                                    "Porta 80 cm R$ 1.389,00\nPorta 90 cm R$ 14.200,00")
+    precos = [("60 cm", "12990"), ("70 cm", "13450"), ("80 cm", "1389"), ("90 cm", "14200")]
+    linhas = [_linha(produto="Porta", variacao=v, preco=p, preco_texto=p) for v, p in precos]
+    conferir(linhas, [pagina], "br", "f")
+    marcadas = [l.variacao for l in linhas if "valor fora do padrão das outras variações do produto" in l.motivos]
+    assert marcadas == ["80 cm"]
+
+
+def test_preco_da_linha_de_outro_produto_parecido():
+    pagina = Pagina(numero=1, texto="Produto  15 mm  18 mm\nPainel MDF Branco  189,90  214,50\n"
+                                    "Painel MDF Cru  149,90  169,90")
+    linha = _linha(produto="Painel MDF Branco", variacao="15 mm", preco="149.90", preco_texto="R$ 149,90")
+    conferir([linha], [pagina], "br", "f")
+    assert linha.motivos == ["preço não confirmado na mesma linha do item na página 1"]
+
+
+AGRUPADA = Pagina(numero=1, texto=("Produto   Acabamento Preço\n\nPorta Lisa\n          Branca    R$ 450,00\n"
+                                   "          Imbuia    R$ 520,00\n\nPorta Frisada\n          Branca    R$ 610,00"))
+
+
+def test_produto_agrupado_confere_pelo_titulo_do_grupo():
+    certa = _linha(produto="Porta Lisa", variacao="Imbuia", preco="520.00", preco_texto="R$ 520,00")
+    errada = _linha(produto="Porta Lisa", variacao="Branca", preco="610.00", preco_texto="R$ 610,00")
+    conferir([certa, errada], [AGRUPADA], "br", "f")
+    assert certa.status == "OK"
+    assert errada.motivos == ["preço não confirmado na mesma linha do item na página 1"]
