@@ -12,9 +12,11 @@ Thumbs.db
 
 # Dados de teste (modelos, casos reais e o PDF do case) nunca vao para o repositorio
 dados/
-# Mapas aprendidos e saidas geradas
+# Base, mapas aprendidos, saidas e relatorios gerados (podem ter dados de fornecedores)
+base/
 mapas/
 saida/
+relatorios/
 # Python
 .venv/
 __pycache__/

@@ -13,7 +13,8 @@ Design: `_docs/specs/2026-12-22-extrator-de-precos-design.md`.
 - Verificar antes de finalizar: `<typecheck / testes / lint>`
 
 ## Convenções específicas
-<padrões e anti-padrões deste projeto. Adicione regras aqui quando me corrigir.>
+- Fluxos em Mermaid no tema padrão, sem estilização própria.
+- O fluxo do deck é desenhado no fim, a partir do sistema como ficou, não do rascunho.
 
 ## Decisões e vocabulário
 - Decisão de arquitetura ou produto vira `_docs/adr/NNNN-titulo.md` — contexto, decisão,

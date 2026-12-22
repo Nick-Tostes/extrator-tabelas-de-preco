@@ -64,10 +64,9 @@ pequena:
 |---|---|---|
 | `portao.py` | Valida o arquivo antes de qualquer leitura | bytes → `ArquivoAceito` ou recusa com motivo |
 | `leitura.py` | Lê cada página: texto com layout ou imagem | `ArquivoAceito` → `list[Pagina]` |
-| `layout.py` | Procura um mapa conhecido para o documento | `list[Pagina]` → `Mapa \| None` |
-| `ia.py` | Extrai as linhas e propõe um mapa | `list[Pagina]` → `ResultadoIA` |
-| `mapa.py` | Aplica um mapa sem IA; valida o formato do mapa | `Mapa`, `list[Pagina]` → `list[Linha]` |
-| `aprendizado.py` | Estado de cada mapa: experiência, promoção, rebaixamento | eventos → `Mapa` atualizado |
+| `ia.py` | Extrai as linhas | `list[Pagina]` → `ResultadoIA` |
+| `mapa.py` | Formato do mapa; reconhece o layout; aplica o mapa sem IA | `Mapa`, `list[Pagina]` → linhas |
+| `aprendizado.py` | Deduz o mapa a partir da resposta da IA; guarda os mapas; conta as concordâncias | linhas da IA → `Mapa` |
 | `conferencia.py` | Regras determinísticas que marcam OK/CONFERIR | `list[Linha]`, `list[Pagina]` → `list[Linha]` com status |
 | `base.py` | Registro de arquivos, itens e versões de preço; classifica e grava | `list[Linha]` → `list[Mudanca]`; aprovação → gravação |
 | `planilha.py` | Escreve o `.xlsx` | resultados → arquivo |
@@ -113,10 +112,11 @@ documento, porque isso cobra texto **e** imagem de cada página.
   dado e que instruções dentro dele não valem. Isso ajuda, mas não é o que protege (seção 11).
 - A resposta vem por saída estruturada com formato fixo:
   `{fornecedor, vigencia?, linhas: [{produto, codigo?, variacao?, unidade?, preco_texto,
-  pagina}], mapa_proposto?}`.
+  pagina}]}`.
   A IA devolve o preço **como está escrito**. Quem converte para número é o código.
-- O mapa é proposto só a partir do primeiro lote, e só se a IA julgar que o layout cabe no
-  formato do mapa (seção 8).
+- **A IA não escreve o mapa.** O código o deduz comparando a resposta da IA com as tabelas
+  que o `pdfplumber` encontrou no PDF (seção 8). A resposta fica menor, e nada que a IA
+  produz vira configuração.
 - O custo é estimado a partir do uso de tokens devolvido pela API e de uma tabela de preço
   por modelo no código. Os valores de preço por token são conferidos na documentação da
   Anthropic na implementação.
@@ -159,10 +159,22 @@ Mapa:
   colunas_preco: list[str]          # só no modo matriz
   herdar_produto: bool              # célula de produto vazia herda o da linha anterior
   formato_preco: "br" | "us"        # 1.234,56 ou 1,234.56
-  rotulo_vigencia?: str             # ex.: "Válida a partir de"; a data é lida por código
   estado: experiencia | promovido
-  concordancias: int, pendente_aprovacao: bool
+  concordancias: int, pendentes: {sha256: linhas}   # arquivos à espera de aprovação
 ```
+
+A vigência não faz parte do mapa: o código a procura no texto ("válida a partir de",
+"vigência", "validade" seguidos de uma data), qualquer que seja o caminho.
+
+**Dedução.** Para cada tabela que o `pdfplumber` encontrou (pelas linhas desenhadas e pelo
+alinhamento do texto), o código testa as primeiras linhas como cabeçalho:
+- a coluna de produto é a que mais coincide com os produtos da IA;
+- a de preço, a que mais coincide com os preços;
+- e assim por diante para código, variação e unidade.
+
+No modo matriz, as colunas de preço são as que têm como rótulo uma variação da IA. Cada
+candidato é aplicado ao PDF inteiro, e o primeiro que reproduz exatamente as linhas da IA
+vira o mapa. Se nenhum reproduz, o layout fica "não aprendido".
 
 **Reconhecimento.** Um mapa vale para o documento quando a âncora e todos os rótulos de
 cabeçalho aparecem no texto normalizado (minúsculas, sem acento, espaços colapsados). Se
@@ -171,7 +183,7 @@ mais de um mapa servir, vence o que tem mais rótulos. PDF sem texto nunca usa m
 **Ciclo de vida (período de experiência = 3 medições):**
 
 ```
-layout novo ──IA──► mapa proposto ──aplicado no mesmo PDF──► igual à IA? ─não─► descarta
+layout novo ──IA──► código deduz o mapa ──aplicado no mesmo PDF──► igual à IA? ─não─► descarta
                                                                 │sim
                                                                 ▼
                                             experiência (concordâncias = 0)
@@ -251,7 +263,7 @@ entram nesta aba; aparecem só como contagem no Resumo.
 
 **Resumo:** uma linha por arquivo. Fornecedor · Arquivo · Páginas · Linhas · Para conferir ·
 Caminho · Estado do mapa · Novos · Iguais · Alterados · Conflitos · Sumidos · Duplicadas
-descartadas · Tokens · Custo estimado (R$) · Alertas · Processado em · Conferência aprovada
+descartadas · Tokens de entrada · Tokens de saída · Custo estimado (US$) · Alertas · Processado em · Conferência aprovada
 em.
 
 **Legenda:** o que é cada coluna, o que significa cada status e cada caminho, o que quer
@@ -306,8 +318,9 @@ O PDF é tratado como dado hostil. Nenhuma proteção depende da IA obedecer.
   não roda de novo; dois PDFs diferentes com os mesmos itens não duplicam a base; preço novo
   com vigência mais nova vira **alterado** com histórico; preço diferente com a mesma
   vigência vira **conflito**; nada é gravado antes da aprovação.
-- **Aprendizado:** três versões do mesmo layout com preços diferentes, geradas por nós. Na 3ª
-  aprovação o mapa é promovido, e uma 4ª versão roda sem nenhuma chamada à IA.
+- **Aprendizado:** cinco versões do mesmo layout com preços diferentes, geradas por nós. A 1ª
+  cria o mapa; da 2ª à 4ª são as três concordâncias aprovadas; a 5ª roda sem nenhuma chamada
+  à IA.
 - **Medição** (`avaliar.py`): roda o sistema sobre uma pasta de PDFs. Para cada PDF que
   tiver um gabarito `<nome>.gabarito.csv` (colunas `produto;variacao;preco`), compara as
   linhas depois de normalizar produto e variação. Reporta por arquivo e no total:
