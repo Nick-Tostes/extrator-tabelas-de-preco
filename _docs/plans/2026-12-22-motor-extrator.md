@@ -153,7 +153,7 @@ def carregar_env(caminho: Path = Path(".env")) -> None:
     """Lê CHAVE=VALOR de um .env local, sem sobrescrever o que já está no ambiente."""
     if not caminho.exists():
         return
-    for linha in caminho.read_text(encoding="utf-8").splitlines():
+    for linha in caminho.read_text(encoding="utf-8-sig").splitlines():  # -sig: aceita o BOM do Bloco de Notas
         linha = linha.strip()
         if not linha or linha.startswith("#") or "=" not in linha:
             continue
