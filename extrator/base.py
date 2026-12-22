@@ -126,7 +126,7 @@ class Base:
         r.repetido = False
         if r.aprovado_em is not None:
             return r
-        forn_chave = r.fornecedor_chave or self.resolver_fornecedor(r.fornecedor or "", r.cnpj)
+        forn_chave = self.resolver_fornecedor(r.fornecedor or "", r.cnpj)  # na hora: outro arquivo pode ter sido aprovado antes
         hoje = r.processado_em.date()
         with self.con:
             for linha in r.linhas:

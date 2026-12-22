@@ -122,3 +122,16 @@ def test_resolver_fornecedor_une_cnpj_e_nome(base):
     assert base.resolver_fornecedor("Madeiras Silva Ltda", "12.345.678/0001-90") == FORN
     assert base.resolver_fornecedor("Outra Ltda", None) == "outra"
     assert base.resolver_fornecedor("Outra Ltda", "11.222.333/0001-44") == "11222333000144"
+
+
+def test_aprovar_resolve_o_fornecedor_na_hora_da_aprovacao(base):
+    """B foi processado (só com o nome) antes de A (com CNPJ) ser aprovado: não pode duplicar."""
+    b = _resultado([_linha()], "sb")
+    b.fornecedor_chave = FORN
+    base.registrar(b)
+    a = _resultado([_linha()], "sa")
+    a.cnpj, a.fornecedor_chave = "12.345.678/0001-90", "12345678000190"
+    base.registrar(a)
+    base.aprovar("sa", QUANDO)
+    base.aprovar("sb", QUANDO)
+    assert len(base.vigentes()) == 1
