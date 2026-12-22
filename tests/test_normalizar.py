@@ -1,0 +1,77 @@
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from extrator import normalizar as n
+
+
+def test_texto_tira_acento_caixa_e_espacos():
+    assert n.texto("  Painel  MDF   Branco ") == "painel mdf branco"
+    assert n.texto("Variação") == "variacao"
+
+
+def test_texto_junta_numero_e_unidade():
+    assert n.texto("Chapa 15 mm") == n.texto("chapa 15mm") == "chapa 15mm"
+
+
+def test_texto_vazio():
+    assert n.texto(None) == ""
+
+
+def test_fornecedor_por_cnpj():
+    assert n.fornecedor("Qualquer nome", "12.345.678/0001-90") == "12345678000190"
+
+
+def test_fornecedor_sem_sufixo_societario():
+    assert n.fornecedor("Madeiras Silva Ltda.") == n.fornecedor("MADEIRAS SILVA") == "madeiras silva"
+    assert n.fornecedor("Tintas Cor S.A.") == "tintas cor"
+
+
+def test_chave_por_codigo_e_por_produto():
+    assert n.chave("f", "MS-1", "Qualquer", None) == "f|c|ms-1"
+    assert n.chave("f", None, "Painel", "15 mm") == n.chave("f", "", "painel", "15mm")
+
+
+@pytest.mark.parametrize(
+    "bruto,formato,esperado",
+    [
+        ("R$ 1.234,56", "br", "1234.56"),
+        ("189,90", "br", "189.90"),
+        ("1.234", "br", "1234"),
+        ("1,234.56", "us", "1234.56"),
+        ("12.5", "us", "12.5"),
+        ("R$189,90/m²", "br", "189.90"),
+    ],
+)
+def test_converter_preco(bruto, formato, esperado):
+    assert n.converter_preco(bruto, formato) == Decimal(esperado)
+
+
+@pytest.mark.parametrize("bruto", [None, "", "sob consulta", "0,00"])
+def test_converter_preco_invalido(bruto):
+    assert n.converter_preco(bruto) is None
+
+
+def test_numeros_e_parece_preco():
+    achados = n.numeros("Painel 15 mm  R$ 189,90  cx 10", "br")
+    assert [t for t, _ in achados] == ["15", "189,90", "10"]
+    assert n.parece_preco("189,90", "br")
+    assert not n.parece_preco("15", "br")
+    assert not n.parece_preco("1.234", "br")
+
+
+def test_detectar_formato():
+    assert n.detectar_formato(["R$ 1.234,56 e 99,90"]) == "br"
+    assert n.detectar_formato(["$1,234.56 and 99.90"]) == "us"
+
+
+def test_converter_data():
+    assert n.converter_data("01/12/2026") == date(2026, 12, 1)
+    assert n.converter_data("31/02/2026") is None
+    assert n.converter_data(None) is None
+
+
+def test_encontrar_vigencia():
+    assert n.encontrar_vigencia("Tabela válida a partir de 01/12/2026") == date(2026, 12, 1)
+    assert n.encontrar_vigencia("Emitido em 01/12/2026") is None

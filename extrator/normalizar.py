@@ -1,0 +1,108 @@
+"""Normalização de texto, preço e data. Só regras fixas, sem IA."""
+
+import re
+import unicodedata
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from typing import Literal
+
+Formato = Literal["br", "us"]
+
+_TOKEN = re.compile(r"\d[\d.,]*\d|\d")
+_UNIDADE = re.compile(r"(\d) (mm|cm|m|m2|m3|kg|g|l|ml|un|pc)\b")
+_SUFIXOS = {"ltda", "me", "epp", "eireli", "sa"}
+_DATA = re.compile(r"(\d{2})/(\d{2})/(\d{4})")
+_VIGENCIA = re.compile(r"(vigencia|valid[ao]|validade|a partir de)\D{0,30}(\d{2}/\d{2}/\d{4})")
+
+
+def texto(valor: str | None) -> str:
+    """Minúsculas, sem acento, espaços colapsados, número colado na unidade."""
+    if not valor:
+        return ""
+    s = unicodedata.normalize("NFKD", valor)
+    s = "".join(c for c in s if not unicodedata.combining(c)).casefold()
+    s = re.sub(r"\s+", " ", s).strip()
+    return _UNIDADE.sub(r"\1\2", s)
+
+
+def fornecedor(nome: str | None, cnpj: str | None = None) -> str:
+    """Identidade do fornecedor: CNPJ quando existe, senão o nome sem sufixo societário."""
+    if cnpj:
+        digitos = re.sub(r"\D", "", cnpj)
+        if len(digitos) == 14:
+            return digitos
+    palavras = re.sub(r"[^\w\s]", "", texto(nome)).split()
+    while palavras and palavras[-1] in _SUFIXOS:
+        palavras.pop()
+    return " ".join(palavras)
+
+
+def chave(fornecedor_chave: str, codigo: str | None, produto: str, variacao: str | None) -> str:
+    """Chave do item: pelo código do fornecedor quando existe, senão por produto e variação."""
+    if codigo and texto(codigo):
+        return f"{fornecedor_chave}|c|{texto(codigo)}"
+    return f"{fornecedor_chave}|p|{texto(produto)}|{texto(variacao)}"
+
+
+def converter_preco(bruto: str | None, formato: Formato = "br") -> Decimal | None:
+    """Primeiro número do texto, como Decimal positivo. None se não houver."""
+    if not bruto:
+        return None
+    m = _TOKEN.search(bruto)
+    if not m:
+        return None
+    t = m.group(0)
+    t = t.replace(".", "").replace(",", ".") if formato == "br" else t.replace(",", "")
+    if t.count(".") > 1:
+        return None
+    try:
+        valor = Decimal(t)
+    except InvalidOperation:
+        return None
+    return valor if valor > 0 else None
+
+
+def numeros(texto_pagina: str, formato: Formato) -> list[tuple[str, Decimal]]:
+    """Todos os números do texto, com o valor convertido."""
+    saida = []
+    for m in _TOKEN.finditer(texto_pagina):
+        valor = converter_preco(m.group(0), formato)
+        if valor is not None:
+            saida.append((m.group(0), valor))
+    return saida
+
+
+def parece_preco(token: str, formato: Formato) -> bool:
+    """Número com separador decimal e exatamente duas casas (ex.: 189,90)."""
+    separador = "," if formato == "br" else "."
+    return bool(re.search(re.escape(separador) + r"\d{2}$", token))
+
+
+def detectar_formato(textos: list[str]) -> Formato:
+    junto = "\n".join(textos)
+    us = len(re.findall(r"\d,\d{3}\.\d{2}\b", junto)) + len(
+        re.findall(r"(?<![\d,.])\d+\.\d{2}(?![\d,])", junto)
+    )
+    br = len(re.findall(r"\d\.\d{3},\d{2}\b", junto)) + len(
+        re.findall(r"(?<![\d,.])\d+,\d{2}(?![\d.])", junto)
+    )
+    return "us" if us > br else "br"
+
+
+def converter_data(bruto: str | None) -> date | None:
+    if not bruto:
+        return None
+    m = _DATA.search(bruto)
+    if not m:
+        return None
+    dia, mes, ano = map(int, m.groups())
+    try:
+        return date(ano, mes, dia)
+    except ValueError:
+        return None
+
+
+def encontrar_vigencia(texto_documento: str) -> date | None:
+    """Data que vem depois de 'vigência', 'válida', 'validade' ou 'a partir de'."""
+    m = _VIGENCIA.search(texto(texto_documento))
+    return converter_data(m.group(2)) if m else None
