@@ -1,0 +1,81 @@
+"""Leitura de um PDF não confiável. Roda em processo separado (ver leitura.py).
+
+Só extrai texto, tabelas e, nas páginas sem texto, uma imagem. Não executa JavaScript,
+não abre anexos e não preenche formulários.
+"""
+
+import base64
+import io
+import json
+import re
+import sys
+
+
+def _limitar_memoria(limite: int) -> None:
+    try:
+        import resource
+        resource.setrlimit(resource.RLIMIT_AS, (limite, limite))
+    except (ImportError, ValueError, OSError):
+        pass  # o Windows não tem RLIMIT; no servidor, o container também limita
+
+
+def _eh_senha(erro: BaseException) -> bool:
+    cadeia = [erro, erro.__cause__, erro.__context__]
+    return any(e is not None and "Password" in type(e).__name__ for e in cadeia)
+
+
+def _tabelas(pagina, ajustes=None) -> list:
+    try:
+        brutas = pagina.extract_tables(ajustes) if ajustes else pagina.extract_tables()
+    except Exception:
+        return []
+    return [[[" ".join((c or "").split()) for c in linha] for linha in tabela] for tabela in brutas]
+
+
+def ler(dados: bytes, limite_paginas: int, min_caracteres: int, lado_max: int) -> dict:
+    import pdfplumber
+
+    try:
+        pdf = pdfplumber.open(io.BytesIO(dados))
+        total = len(pdf.pages)
+    except Exception as erro:
+        return {"erro": "PDF protegido por senha" if _eh_senha(erro) else "PDF ilegível ou corrompido"}
+    with pdf:
+        if total > limite_paginas:
+            return {"erro": f"PDF com mais de {limite_paginas} páginas"}
+        paginas = []
+        for numero, pagina in enumerate(pdf.pages, start=1):
+            texto = pagina.extract_text(layout=True) or ""
+            texto = "\n".join(linha.rstrip() for linha in texto.splitlines())
+            texto = re.sub(r"\n{3,}", "\n\n", texto).strip("\n")
+            imagem = None
+            if len("".join(texto.split())) < min_caracteres:
+                resolucao = min(150, lado_max * 72 / max(pagina.width, pagina.height))
+                buf = io.BytesIO()
+                pagina.to_image(resolution=resolucao).original.save(buf, format="PNG")
+                imagem = base64.b64encode(buf.getvalue()).decode("ascii")
+            paginas.append({
+                "numero": numero,
+                "texto": texto,
+                "imagem_png_b64": imagem,
+                "tabelas_linhas": _tabelas(pagina),
+                "tabelas_texto": _tabelas(pagina, {"vertical_strategy": "text", "horizontal_strategy": "text"}),
+            })
+    return {"paginas": paginas}
+
+
+def main() -> None:
+    limite_paginas, min_caracteres, lado_max, memoria = map(int, sys.argv[1:5])
+    _limitar_memoria(memoria)
+    dados = sys.stdin.buffer.read()
+    try:
+        saida = ler(dados, limite_paginas, min_caracteres, lado_max)
+    except MemoryError:
+        saida = {"erro": "PDF exige memória demais"}
+    except Exception:
+        saida = {"erro": "PDF ilegível ou corrompido"}
+    sys.stdout.write(json.dumps(saida))
+
+
+if __name__ == "__main__":
+    main()

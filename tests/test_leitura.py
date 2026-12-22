@@ -1,0 +1,46 @@
+import pytest
+
+from extrator import config
+from extrator.leitura import ler_paginas
+from extrator.portao import Recusado, validar
+from fabrica.pdfs import CABECALHO, pdf_escaneado, pdf_linhas, pdf_paginas, pdf_senha
+
+
+def _ler(dados):
+    return ler_paginas(validar("a.pdf", dados))
+
+
+def test_le_texto_e_tabelas():
+    pagina = _ler(pdf_linhas())[0]
+    assert pagina.tem_texto
+    assert "Painel MDF Branco" in pagina.texto
+    assert pagina.imagem_png_b64 is None
+    assert any(tabela and tabela[0] == CABECALHO for tabela in pagina.tabelas_linhas)
+
+
+def test_escaneado_vira_imagem():
+    pagina = _ler(pdf_escaneado())[0]
+    assert not pagina.tem_texto
+    assert pagina.imagem_png_b64
+
+
+def test_recusa_senha():
+    with pytest.raises(Recusado, match="senha"):
+        _ler(pdf_senha())
+
+
+def test_recusa_paginas_demais(monkeypatch):
+    monkeypatch.setattr(config, "LIMITE_PAGINAS", 2)
+    with pytest.raises(Recusado, match="mais de 2 páginas"):
+        _ler(pdf_paginas(3))
+
+
+def test_tempo_limite(monkeypatch):
+    monkeypatch.setattr(config, "TEMPO_LEITURA_S", 0.01)
+    with pytest.raises(Recusado, match="tempo limite"):
+        _ler(pdf_linhas())
+
+
+def test_corrompido():
+    with pytest.raises(Recusado, match="ilegível"):
+        _ler(b"%PDF-1.4\nisto nao e um pdf de verdade")
