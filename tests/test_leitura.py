@@ -43,6 +43,7 @@ def test_recusa_paginas_demais(monkeypatch):
 
 def test_tempo_limite(monkeypatch):
     monkeypatch.setattr(config, "TEMPO_LEITURA_S", 0.01)
+    monkeypatch.setattr(config, "TEMPO_POR_MB_S", 0)
     with pytest.raises(Recusado, match="passou do tempo limite. Envie uma versão mais leve"):
         _ler(pdf_linhas())
 
@@ -59,3 +60,11 @@ def test_saida_corrompida_do_filho_e_recusada(monkeypatch):
     monkeypatch.setattr("extrator.leitura.subprocess.run", lambda *a, **k: Saida())
     with pytest.raises(Recusado, match="O arquivo está danificado. Envie de novo"):
         _ler(pdf_linhas())
+
+
+def test_tempo_de_leitura_cresce_com_o_tamanho(monkeypatch):
+    from extrator.leitura import tempo_leitura
+    monkeypatch.setattr(config, "TEMPO_LEITURA_S", 60)
+    monkeypatch.setattr(config, "TEMPO_POR_MB_S", 10)
+    assert tempo_leitura(0) == 60
+    assert tempo_leitura(20 * 1024 * 1024) == 260

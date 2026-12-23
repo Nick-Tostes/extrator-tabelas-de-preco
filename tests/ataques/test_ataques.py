@@ -69,6 +69,7 @@ def test_paginas_demais_e_recusado(ctx, monkeypatch):
 
 def test_leitura_que_trava_e_interrompida_e_o_sistema_segue(ctx, monkeypatch):
     monkeypatch.setattr(config, "TEMPO_LEITURA_S", 0.01)
+    monkeypatch.setattr(config, "TEMPO_POR_MB_S", 0)
     assert "tempo limite" in processar_arquivo("t.pdf", pdf_linhas(), ctx, AGORA).recusa
     monkeypatch.setattr(config, "TEMPO_LEITURA_S", 60)
     assert processar_arquivo("t2.pdf", pdf_linhas(), ctx, AGORA).caminho == "ia-texto"
@@ -78,3 +79,18 @@ def test_mapa_envenenado_e_ignorado(ctx):
     (ctx.mapas.pasta / "envenenado.json").write_text('{"id": "x", "comando": "rm -rf /"}', encoding="utf-8")
     r = processar_arquivo("m.pdf", pdf_linhas(), ctx, AGORA)
     assert r.caminho == "ia-texto" and ctx.ia.chamadas == 1
+
+
+def test_limites_padrao_recusam_5000_paginas_e_120_mb(ctx):
+    from io import BytesIO
+
+    from pypdf import PdfWriter
+    escritor = PdfWriter()
+    for _ in range(5000):
+        escritor.add_blank_page(width=595, height=842)
+    buf = BytesIO()
+    escritor.write(buf)
+    assert "mais de 300 páginas" in processar_arquivo("p.pdf", buf.getvalue(), ctx, AGORA).recusa
+    enorme = pdf_linhas() + b"\0" * (120 * 1024 * 1024)
+    assert "passa de 20 MB" in processar_arquivo("g.pdf", enorme, ctx, AGORA).recusa
+    assert ctx.ia.chamadas == 0

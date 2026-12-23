@@ -112,10 +112,10 @@ tamanho e páginas e provar o mapa com uma demonstração.
 
 **Arquivos:** `extrator/config.py`, `extrator/leitura.py`, testes de ataque
 
-- [ ] `LIMITE_PAGINAS = 300`, `LIMITE_BYTES = 20 MB`.
-- [ ] Tempo de leitura: `TEMPO_LEITURA_S + TEMPO_POR_MB_S × MB do arquivo`. O valor por MB sai
+- [x] `LIMITE_PAGINAS = 300`, `LIMITE_BYTES = 20 MB`.
+- [x] Tempo de leitura: `TEMPO_LEITURA_S + TEMPO_POR_MB_S × MB do arquivo`. O valor por MB sai
   da medição local das três tabelas grandes (Tarefa 8); até lá, 10 s por MB.
-- [ ] Os ataques de 5.000 páginas e 120 MB continuam recusados; o de leitura lenta continua
+- [x] Os ataques de 5.000 páginas e 120 MB continuam recusados; o de leitura lenta continua
   estourando o tempo.
 
 ### Tarefa 7: Demonstração do mapa

@@ -13,6 +13,10 @@ from extrator.modelos import Pagina
 from extrator.portao import ArquivoAceito, Recusado
 
 
+def tempo_leitura(tamanho_bytes: int) -> float:
+    return config.TEMPO_LEITURA_S + config.TEMPO_POR_MB_S * tamanho_bytes / (1024 * 1024)
+
+
 def ler_paginas(arquivo: ArquivoAceito) -> list[Pagina]:
     comando = [
         sys.executable, "-I", "-m", "extrator._leitor",
@@ -20,7 +24,7 @@ def ler_paginas(arquivo: ArquivoAceito) -> list[Pagina]:
         str(config.LADO_MAX_IMAGEM_PX), str(config.MEMORIA_LEITURA_BYTES),
     ]
     try:
-        r = subprocess.run(comando, input=arquivo.dados, capture_output=True, timeout=config.TEMPO_LEITURA_S)
+        r = subprocess.run(comando, input=arquivo.dados, capture_output=True, timeout=tempo_leitura(len(arquivo.dados)))
     except subprocess.TimeoutExpired:
         raise Recusado("A leitura do PDF passou do tempo limite. Envie uma versão mais leve.") from None
     if r.returncode != 0 or not r.stdout:
