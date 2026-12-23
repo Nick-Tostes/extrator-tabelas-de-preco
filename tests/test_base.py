@@ -135,3 +135,24 @@ def test_aprovar_resolve_o_fornecedor_na_hora_da_aprovacao(base):
     base.aprovar("sa", QUANDO)
     base.aprovar("sb", QUANDO)
     assert len(base.vigentes()) == 1
+
+
+def _com_revisao(base, revisao):
+    conferir = _linha(produto="Cola", variacao=None, preco="32.00")
+    conferir.marcar("preço não encontrado no texto da página 1")
+    base.registrar(_resultado([_linha(), conferir], "s1"))
+    return base.aprovar("s1", QUANDO, revisao=revisao)
+
+
+def test_aprovar_com_revisao_grava_o_que_a_pessoa_deixou_ok(base):
+    r = _com_revisao(base, {1: Decimal("189.90"), 2: Decimal("35")})
+    assert {l.produto: l.preco for l in base.vigentes()} == {"Painel": Decimal("189.90"), "Cola": Decimal("35")}
+    cola = base.buscar(sha="s1").linhas[1]
+    assert cola.status == "OK" and cola.preco == Decimal("35") and "conferido pela pessoa" in cola.motivos
+    assert r.linhas[1].preco == Decimal("35")
+    assert base.buscar(sha="s1").linhas[0].motivos == []
+
+
+def test_aprovar_com_revisao_pula_o_que_a_pessoa_tirou_de_ok(base):
+    _com_revisao(base, {})
+    assert base.vigentes() == []

@@ -4,7 +4,7 @@ from decimal import Decimal
 from openpyxl import load_workbook
 
 from extrator.modelos import Linha, Mudanca, ResultadoArquivo
-from extrator.planilha import COLUNAS_PRECOS, FORMATO_PRECO, escrever_base, escrever_planilha
+from extrator.planilha import COLUNAS_PRECOS, FORMATO_PRECO, escrever_base, escrever_planilha, ler_revisao
 
 FORMULA = '=HYPERLINK("http://exemplo.invalido";"Clique")'
 
@@ -40,13 +40,13 @@ def test_abas_e_cabecalho(tmp_path):
 
 def test_preco_e_numero_e_vigencia_e_data(tmp_path):
     ws = _abrir(tmp_path, [_resultado()])["Preços"]
-    assert float(ws["F2"].value) == 189.9
-    assert ws["F2"].number_format == FORMATO_PRECO
-    assert ws["G2"].value.date() == date(2026, 12, 1)
+    assert float(ws["G2"].value) == 189.9
+    assert ws["G2"].number_format == FORMATO_PRECO
+    assert ws["H2"].value.date() == date(2026, 12, 1)
 
 
 def test_texto_com_igual_nao_vira_formula(tmp_path):
-    celula = _abrir(tmp_path, [_resultado()])["Preços"]["C2"]
+    celula = _abrir(tmp_path, [_resultado()])["Preços"]["D2"]
     assert celula.value == FORMULA
     assert celula.data_type == "s"
 
@@ -87,7 +87,7 @@ def test_caractere_de_controle_e_removido(tmp_path):
     ws = _abrir(tmp_path, [ResultadoArquivo(arquivo="a.pdf", sha256="s", caminho="ia-texto",
                                             linhas=[_linha("Cola\x01PVA")],
                                             processado_em=datetime(2026, 12, 22, 10, 0))])["Preços"]
-    assert ws["C2"].value == "ColaPVA"
+    assert ws["D2"].value == "ColaPVA"
 
 
 def test_arquivo_repetido_nao_repete_as_mudancas(tmp_path):
@@ -117,3 +117,39 @@ def test_mesmo_arquivo_repetido_diz_se_ja_foi_aprovado(tmp_path):
     assert _linha_resumo(ws, 2)["Alertas"] == ("já processado em 22/12/2026 10:00; "
                                               "as linhas estão na planilha daquele processamento")
     assert _linha_resumo(ws, 3)["Alertas"] == "já processado em 22/12/2026 10:00 e aprovado; nada a aprovar"
+
+
+def test_linhas_numeradas_por_arquivo(tmp_path):
+    outro = _resultado()
+    outro.arquivo = "b.pdf"
+    for linha in outro.linhas:
+        linha.arquivo = "b.pdf"
+    ws = _abrir(tmp_path, [_resultado(), outro])["Preços"]
+    assert COLUNAS_PRECOS[0] == "Nº"
+    assert [ws.cell(row=i, column=1).value for i in range(2, 6)] == [1, 2, 1, 2]
+
+
+def _revisar(tmp_path, edicoes):
+    """Imita a pessoa: muda células da aba Preços e salva."""
+    caminho = tmp_path / "saida" / "p.xlsx"
+    escrever_planilha(caminho, [_resultado()])
+    wb = load_workbook(caminho)
+    ws = wb["Preços"]
+    colunas = {c.value: c.column for c in ws[1]}
+    for linha, coluna, valor in edicoes:
+        ws.cell(row=linha, column=colunas[coluna]).value = valor
+    wb.save(caminho)
+    return caminho
+
+
+def test_ler_revisao_traz_as_linhas_ok_com_o_preco_da_pessoa(tmp_path):
+    caminho = _revisar(tmp_path, [(3, "Status", "OK"), (3, "Preço (R$)", 35)])
+    assert ler_revisao(caminho) == {"a.pdf": {1: Decimal("189.9"), 2: Decimal("35")}}
+
+
+def test_ler_revisao_ignora_preco_invalido_e_status_conferir(tmp_path):
+    caminho = _revisar(tmp_path, [(2, "Status", "CONFERIR"), (3, "Status", " ok "), (3, "Preço (R$)", "1.490,00")])
+    assert ler_revisao(caminho) == {"a.pdf": {2: Decimal("1490.00")}}
+    for invalido in (0, "abc", None, -5):
+        caminho = _revisar(tmp_path, [(3, "Status", "OK"), (3, "Preço (R$)", invalido)])
+        assert ler_revisao(caminho) == {"a.pdf": {1: Decimal("189.9")}}

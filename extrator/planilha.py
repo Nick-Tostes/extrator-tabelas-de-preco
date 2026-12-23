@@ -4,10 +4,11 @@ Uma linha por informação, sem célula mesclada. Texto é sempre gravado como t
 produto chamado "=HYPERLINK(...)" nunca vira fórmula.
 """
 
+from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Font, PatternFill
@@ -16,8 +17,9 @@ from openpyxl.worksheet.table import Table, TableStyleInfo
 
 from extrator import VERSAO
 from extrator.modelos import Linha, Mudanca, ResultadoArquivo
+from extrator.normalizar import converter_preco
 
-COLUNAS_PRECOS = ["Fornecedor", "Código do fornecedor", "Produto", "Variação", "Unidade", "Preço (R$)",
+COLUNAS_PRECOS = ["Nº", "Fornecedor", "Código do fornecedor", "Produto", "Variação", "Unidade", "Preço (R$)",
                   "Vigência", "Status", "Motivo", "Observação", "Arquivo", "Página"]
 COLUNAS_MUDANCAS = ["Classificação", "Fornecedor", "Código do fornecedor", "Produto", "Variação",
                     "Preço anterior (R$)", "Preço novo (R$)", "Variação (%)", "Vigência anterior", "Vigência nova"]
@@ -40,6 +42,8 @@ LEGENDA = [
     ("Status OK", "Todas as conferências automáticas passaram."),
     ("Status CONFERIR", "Alguma conferência falhou. O motivo está na coluna Motivo. "
      "Linhas para conferir não entram na base ao aprovar."),
+    ("Aprovar uma linha", "Para aprovar uma linha em CONFERIR, corrija o preço se preciso, troque o Status para OK "
+     "e rode aprovar com esta planilha."),
     ("Caminho mapa", "Lido por um mapa aprendido, sem IA e sem custo."),
     ("Caminho ia-texto", "A IA leu o texto das páginas."),
     ("Caminho ia-imagem", "A IA leu a imagem das páginas (PDF escaneado)."),
@@ -82,12 +86,43 @@ def _escrever(ws, nome_tabela: str, colunas: list[str], linhas: list[list], form
 
 
 def _precos(ws, linhas: list[Linha]) -> None:
-    valores = [[l.fornecedor, l.codigo, l.produto, l.variacao, l.unidade, l.preco, l.vigencia, l.status,
-                "; ".join(l.motivos) or None, l.observacao, l.arquivo, l.pagina] for l in linhas]
-    _escrever(ws, "Precos", COLUNAS_PRECOS, valores, {6: FORMATO_PRECO, 7: FORMATO_DATA})
+    numero = Counter()  # Nº da linha dentro do arquivo: é por ele que a revisão volta para a aprovação
+    valores = []
+    for l in linhas:
+        numero[l.arquivo] += 1
+        valores.append([numero[l.arquivo], l.fornecedor, l.codigo, l.produto, l.variacao, l.unidade, l.preco,
+                        l.vigencia, l.status, "; ".join(l.motivos) or None, l.observacao, l.arquivo, l.pagina])
+    _escrever(ws, "Precos", COLUNAS_PRECOS, valores, {7: FORMATO_PRECO, 8: FORMATO_DATA})
     if linhas:
-        ws.conditional_formatting.add(f"A2:L{len(linhas) + 1}",
-                                      FormulaRule(formula=['$H2="CONFERIR"'], fill=DESTAQUE))
+        ws.conditional_formatting.add(f"A2:M{len(linhas) + 1}",
+                                      FormulaRule(formula=['$I2="CONFERIR"'], fill=DESTAQUE))
+
+
+def _preco_revisado(valor) -> Decimal | None:
+    if isinstance(valor, bool):
+        return None
+    if isinstance(valor, (int, float, Decimal)):
+        preco = Decimal(str(valor))
+        return preco if preco > 0 else None
+    return converter_preco(valor, "br") if isinstance(valor, str) else None
+
+
+def ler_revisao(caminho: Path) -> dict[str, dict[int, Decimal]]:
+    """Da planilha revisada pela pessoa: por arquivo, o Nº de cada linha deixada OK e o preço dela.
+
+    Só lê valores; fórmula não é calculada (vale o último valor salvo pelo Excel, ou nada).
+    """
+    ws = load_workbook(caminho, read_only=True, data_only=True)["Preços"]
+    linhas = ws.iter_rows(values_only=True)
+    colunas = {nome: i for i, nome in enumerate(next(linhas, ()))}
+    revisao: dict[str, dict[int, Decimal]] = {}
+    for valores in linhas:
+        status, numero, arquivo = (valores[colunas[c]] for c in ("Status", "Nº", "Arquivo"))
+        preco = _preco_revisado(valores[colunas["Preço (R$)"]])
+        if (isinstance(status, str) and status.strip().upper() == "OK" and isinstance(numero, int)
+                and isinstance(arquivo, str) and preco is not None):
+            revisao.setdefault(arquivo, {})[numero] = preco
+    return revisao
 
 
 def _mudanca(m: Mudanca) -> list:

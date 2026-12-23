@@ -308,8 +308,9 @@ def processar_arquivo(nome: str, dados: bytes, ctx: Contexto, agora: datetime | 
     return r
 
 
-def aprovar(sha: str, ctx: Contexto, agora: datetime | None = None) -> ResultadoArquivo:
+def aprovar(sha: str, ctx: Contexto, agora: datetime | None = None,
+            revisao: dict[int, Decimal] | None = None) -> ResultadoArquivo:
     """A pessoa conferiu: grava na base e conta para o aprendizado do mapa."""
-    r = ctx.base.aprovar(sha, agora or _agora())
+    r = ctx.base.aprovar(sha, agora or _agora(), revisao)
     ctx.mapas.aprovar(sha)
     return r

@@ -27,6 +27,19 @@ CREATE TABLE IF NOT EXISTS versoes (
 """
 
 
+MOTIVO_PESSOA = "conferido pela pessoa"
+
+
+def _aplicar_revisao(r: ResultadoArquivo, revisao: dict[int, Decimal]) -> None:
+    """Põe nas linhas o que a pessoa deixou OK na planilha, com o preço dela."""
+    for numero, linha in enumerate(r.linhas, start=1):
+        preco = revisao.get(numero)
+        if preco is not None and (linha.status != "OK" or preco != linha.preco):
+            linha.preco, linha.status = preco, "OK"
+            if MOTIVO_PESSOA not in linha.motivos:
+                linha.motivos.append(MOTIVO_PESSOA)
+
+
 class Base:
     def __init__(self, caminho: Path):
         caminho = Path(caminho)
@@ -118,8 +131,11 @@ class Base:
                                     variacao=variacao, preco_anterior=preco, vigencia_anterior=vigencia))
         return mudancas
 
-    def aprovar(self, sha: str, quando: datetime) -> ResultadoArquivo:
-        """Grava na base o que o arquivo traz de novo ou alterado, só das linhas OK. Idempotente."""
+    def aprovar(self, sha: str, quando: datetime, revisao: dict[int, Decimal] | None = None) -> ResultadoArquivo:
+        """Grava na base o que o arquivo traz de novo ou alterado, só das linhas OK. Idempotente.
+
+        Com `revisao` (Nº da linha → preço, da planilha revisada), valem as linhas que a pessoa deixou OK.
+        """
         r = self.buscar(sha=sha)
         if r is None:
             raise KeyError(sha)
@@ -128,9 +144,14 @@ class Base:
             return r
         forn_chave = self.resolver_fornecedor(r.fornecedor or "", r.cnpj)  # na hora: outro arquivo pode ter sido aprovado antes
         hoje = r.processado_em.date()
+        if revisao is not None:
+            _aplicar_revisao(r, revisao)
         with self.con:
-            for linha in r.linhas:
-                if (linha.preco is None or linha.status == "CONFERIR"
+            for numero, linha in enumerate(r.linhas, start=1):
+                if revisao is not None:  # a pessoa decide, inclusive sobre conflito dentro do arquivo
+                    if numero not in revisao:
+                        continue
+                elif (linha.preco is None or linha.status == "CONFERIR"
                         or any(m.startswith("conflito") for m in linha.motivos)):
                     continue
                 k = chave(forn_chave, linha.codigo, linha.produto, linha.variacao)
@@ -149,8 +170,9 @@ class Base:
                 self.con.execute("INSERT INTO versoes (item_id, preco, vigencia, arquivo_sha, gravado_em) "
                                  "VALUES (?, ?, ?, ?, ?)",
                                  (item, str(linha.preco), vigencia.isoformat(), sha, quando.isoformat()))
-            self.con.execute("UPDATE arquivos SET aprovado_em = ? WHERE sha256 = ?", (quando.isoformat(), sha))
-        r.aprovado_em = quando
+            r.aprovado_em = quando
+            self.con.execute("UPDATE arquivos SET aprovado_em = ?, resultado = ? WHERE sha256 = ?",
+                             (quando.isoformat(), r.model_dump_json(), sha))
         return r
 
     def vigentes(self) -> list[Linha]:

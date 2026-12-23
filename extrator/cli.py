@@ -10,7 +10,7 @@ from extrator import config
 from extrator.aprendizado import MapaStore
 from extrator.base import Base
 from extrator.modelos import ResultadoArquivo
-from extrator.planilha import aviso_repetido, escrever_base, escrever_planilha
+from extrator.planilha import aviso_repetido, escrever_base, escrever_planilha, ler_revisao
 from extrator.processar import Contexto, aprovar, processar_arquivo
 
 
@@ -50,13 +50,20 @@ def _processar(args) -> None:
 
 def _aprovar(args) -> None:
     ctx = _contexto(com_ia=False)
+    revisada = ler_revisao(args.planilha) if args.planilha else None
     for caminho in args.pdfs:
         sha = hashlib.sha256(caminho.read_bytes()).hexdigest()
-        try:
-            r = aprovar(sha, ctx)
-        except KeyError:
+        guardado = ctx.base.buscar(sha=sha)
+        if guardado is None:
             print(f"{caminho.name}: não encontrado; processe antes de aprovar")
             continue
+        revisao = None
+        if revisada is not None:
+            revisao = revisada.get(guardado.arquivo)
+            if revisao is None:
+                print(f"{caminho.name}: não está na planilha revisada; nada gravado")
+                continue
+        r = aprovar(sha, ctx, revisao=revisao)
         print(f"{caminho.name}: aprovado ({r.contagem('novo')} novos, {r.contagem('alterado')} alterados, "
               f"{r.contagem('conflito')} conflitos não gravados)")
 
@@ -82,6 +89,7 @@ def main(argv: list[str] | None = None) -> None:
 
     a = sub.add_parser("aprovar", help="grava na base os PDFs já conferidos")
     a.add_argument("pdfs", nargs="+", type=Path)
+    a.add_argument("--planilha", type=Path, help="planilha revisada: vale o Status e o Preço que a pessoa deixou")
     a.set_defaults(func=_aprovar)
 
     e = sub.add_parser("exportar-base", help="planilha com os preços vigentes da base")

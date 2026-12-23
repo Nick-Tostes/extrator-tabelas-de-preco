@@ -30,7 +30,7 @@ def test_formula_vira_texto_na_planilha(ctx, tmp_path):
     r = processar_arquivo("f.pdf", pdf_linhas(_itens_com(FORMULA)), ctx, AGORA)
     caminho = tmp_path / "f.xlsx"
     escrever_planilha(caminho, [r])
-    celula = load_workbook(caminho)["Preços"]["C2"]
+    celula = load_workbook(caminho)["Preços"]["D2"]
     assert celula.value == FORMULA and celula.data_type == "s"
 
 

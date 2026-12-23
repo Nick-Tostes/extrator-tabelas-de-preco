@@ -96,14 +96,16 @@ tamanho e páginas e provar o mapa com uma demonstração.
 **Arquivos:** `extrator/planilha.py`, `extrator/base.py`, `extrator/processar.py`,
 `extrator/cli.py`, testes de cada um
 
-- [ ] Aba Preços ganha a coluna **Nº** (primeira), numerada por arquivo, na ordem das linhas.
-- [ ] `ler_revisao(caminho) -> dict[str, dict[int, Decimal]]`: por arquivo, o Nº de cada linha
+- [x] Aba Preços ganha a coluna **Nº** (primeira), numerada por arquivo, na ordem das linhas.
+- [x] `ler_revisao(caminho) -> dict[str, dict[int, Decimal]]`: por arquivo, o Nº de cada linha
   com Status OK e o preço da planilha. Preço vazio, zero ou não numérico não vale.
-- [ ] `Base.aprovar(sha, quando, revisao=None)`: com revisão, só entram as linhas que a pessoa
+- [x] `Base.aprovar(sha, quando, revisao=None)`: com revisão, só entram as linhas que a pessoa
   deixou OK, com o preço dela; a linha ganha o motivo "conferido pela pessoa" e o resultado
   guardado é atualizado. Sem revisão, como hoje (só as OK do sistema).
-- [ ] CLI: `aprovar <pdf...> --planilha <revisada.xlsx>`.
-- [ ] Legenda: "Para aprovar uma linha em CONFERIR, corrija o preço se preciso, troque o
+- [x] CLI: `aprovar <pdf...> --planilha <revisada.xlsx>`. Arquivo que não está na planilha:
+  "não está na planilha revisada; nada gravado". Com revisão, a pessoa decide também sobre o
+  conflito dentro do arquivo.
+- [x] Legenda: "Para aprovar uma linha em CONFERIR, corrija o preço se preciso, troque o
   Status para OK e rode aprovar com esta planilha."
 
 ### Tarefa 6: Limites
