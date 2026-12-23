@@ -122,9 +122,11 @@ tamanho e páginas e provar o mapa com uma demonstração.
 
 **Arquivo:** `apresentacao/demo_mapa.py`
 
-- [ ] Gera 5 versões de um layout simples (fábrica de PDFs dos testes, preços diferentes),
+- [x] Gera 5 versões de um layout simples (fábrica de PDFs dos testes, preços diferentes),
   processa e aprova uma a uma com a API real e imprime: versão, caminho, estado do mapa,
   custo. Esperado: a 5ª sai pelo caminho "mapa", custo zero. Custo total: centavos.
+  Resultado em 23/12/2026 (Sonnet 5.6): v1 a v4 pela IA (US$ 0,0106 a 0,0109 cada), v5 pelo mapa
+  promovido a US$ 0; 4 linhas e 0 para conferir em todas; total US$ 0,0429.
 
 ### Tarefa 8: Medir de novo, sem custo
 
