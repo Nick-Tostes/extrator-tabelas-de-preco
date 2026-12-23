@@ -276,7 +276,9 @@ O fornecedor é identificado pelo CNPJ quando o PDF traz (os 14 dígitos precisa
 texto), senão pelo nome sem sufixo societário (Ltda, ME, S.A., EIRELI). Se um fornecedor já
 existe na base pelo nome e chega com CNPJ, ou o contrário, é resolvido para o mesmo
 fornecedor, na hora de processar e de novo na hora de aprovar. Produto e variação são normalizados de forma
-conservadora: minúsculas, sem acento, espaços colapsados e `15 mm` igual a `15mm`. Nada além
+conservadora: minúsculas, sem acento, espaços colapsados e `15 mm` igual a `15mm`; as partes de
+uma variação composta valem em qualquer ordem e com qualquer separador ("2 lugares, Grade 1" e
+"Grade 1 · 2 lugares" são o mesmo item). Nada além
 disso, porque juntar dois itens diferentes é pior que separar dois iguais.
 
 | Classificação | Quando | Ao aprovar |
