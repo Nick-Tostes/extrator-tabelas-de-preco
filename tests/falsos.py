@@ -44,13 +44,14 @@ class IAFalsa:
 
     def __init__(self, fornecedor, linhas, cnpj=None, vigencia_inicio=None, valida_ate=None, paginas_falhas=None,
                  e_tabela=True, paginas_fora_de_contexto=None, paginas_com_instrucao=None,
-                 motivo_se_nao_for_tabela=None):
+                 motivo_se_nao_for_tabela=None, moeda=None):
         self.fornecedor, self.linhas, self.cnpj = fornecedor, linhas, cnpj
         self.vigencia_inicio, self.valida_ate, self.e_tabela = vigencia_inicio, valida_ate, e_tabela
         self.paginas_falhas = paginas_falhas or []
         self.paginas_fora_de_contexto = paginas_fora_de_contexto or []
         self.paginas_com_instrucao = paginas_com_instrucao or []
         self.motivo_se_nao_for_tabela = motivo_se_nao_for_tabela
+        self.moeda = moeda
         self.chamadas = 0
         self.paginas_vistas = []
 
@@ -61,7 +62,7 @@ class IAFalsa:
                            valida_ate=self.valida_ate, e_tabela=self.e_tabela,
                            paginas_fora_de_contexto=list(self.paginas_fora_de_contexto),
                            paginas_com_instrucao=list(self.paginas_com_instrucao),
-                           motivo_se_nao_for_tabela=self.motivo_se_nao_for_tabela,
+                           motivo_se_nao_for_tabela=self.motivo_se_nao_for_tabela, moeda=self.moeda,
                            linhas=list(self.linhas), tokens_entrada=1000, tokens_saida=200, paginas_falhas=list(self.paginas_falhas))
 
 

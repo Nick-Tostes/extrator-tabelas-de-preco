@@ -217,7 +217,7 @@ def test_separador_incompativel_com_o_formato():
     pagina = Pagina(numero=1, texto="Painel MDF 15 mm    R$ 189.90 " + "x" * 10)
     linha = _linha(preco="18990", preco_texto="R$ 189.90")
     conferir([linha], [pagina], "br", "f")
-    assert "separador decimal incompatível com o formato do documento" in linha.motivos
+    assert "separador decimal ambíguo ou de outro formato: confira se é milhar ou centavo" in linha.motivos
 
 
 def test_valor_fora_do_padrao_das_variacoes():
@@ -396,3 +396,14 @@ def test_cabecalho_com_um_espaco_entre_colunas_confere_pelos_rotulos():
     conferir(certas + erradas, [TAPETES], "br", "f")
     assert [l.motivos for l in certas] == [[]] * 4
     assert [l.status for l in erradas] == ["CONFERIR"] * 3
+
+
+def test_prioridade_baixa_so_com_motivo_de_posicao_ou_imagem():
+    from extrator.conferencia import MOTIVO_POSICAO, prioridade
+    assert prioridade(_linha()) is None
+    fraca = _linha()
+    fraca.marcar(f"{MOTIVO_POSICAO} na página 1")
+    fraca.marcar(MOTIVO_IMAGEM)
+    assert prioridade(fraca) == "baixa"
+    fraca.marcar("separador decimal ambíguo ou de outro formato: confira se é milhar ou centavo")
+    assert prioridade(fraca) == "alta"

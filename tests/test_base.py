@@ -156,3 +156,24 @@ def test_aprovar_com_revisao_grava_o_que_a_pessoa_deixou_ok(base):
 def test_aprovar_com_revisao_pula_o_que_a_pessoa_tirou_de_ok(base):
     _com_revisao(base, {})
     assert base.vigentes() == []
+
+
+def test_moeda_vai_para_a_base(base):
+    linha = _linha()
+    linha.moeda = "EUR"
+    _aprovado(base, [linha], "s1")
+    assert base.vigentes()[0].moeda == "EUR"
+
+
+def test_base_antiga_ganha_as_colunas_novas(tmp_path):
+    import sqlite3
+    con = sqlite3.connect(str(tmp_path / "velha.sqlite"))
+    con.executescript("""
+        CREATE TABLE arquivos (sha256 TEXT PRIMARY KEY, hash_conteudo TEXT, resultado TEXT NOT NULL, aprovado_em TEXT);
+        CREATE TABLE versoes (id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL, preco TEXT NOT NULL,
+            vigencia TEXT NOT NULL, arquivo_sha TEXT NOT NULL, gravado_em TEXT NOT NULL);""")
+    con.close()
+    b = Base(tmp_path / "velha.sqlite")
+    _aprovado(b, [_linha()], "s1")
+    assert b.vigentes()[0].moeda == "BRL"
+    b.fechar()

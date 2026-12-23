@@ -2,7 +2,8 @@
 
 1. `avaliar.py <pasta> --gravar <dir>`: roda o sistema e grava cada pedido que iria para a API
    (prompt de sistema, texto das páginas e imagens), sem chamar a API.
-2. Alguém responde cada pedido no formato fixo (`<chave>.json`).
+2. Alguém responde cada pedido no formato fixo (`<chave>.json`), ou `ClienteQueGrava` guarda a resposta
+   da API real no mesmo formato.
 3. `avaliar.py <pasta> --respostas <dir>`: roda o sistema repetindo as respostas gravadas.
 
 A chave do pedido é o hash do prompt e do conteúdo, então mudar o prompt invalida a gravação.
@@ -77,6 +78,23 @@ class ClienteGravador:
         esquema = pedido["output_format"].model_json_schema()
         (self.pasta / f"{k}.esquema.json").write_text(json.dumps(esquema, ensure_ascii=False, indent=1), encoding="utf-8")
         return _Resposta(_vazio(pedido["output_format"]), "end_turn", _Uso(_tokens_entrada(pedido), 0))
+
+
+class ClienteQueGrava:
+    """Chama a API de verdade e guarda cada resposta completa como `<chave>.json`, no formato que
+    `ClienteGravado` lê: a rodada pode ser repetida depois sem custo."""
+
+    def __init__(self, cliente, pasta: Path):
+        self.cliente = cliente
+        self.pasta = Path(pasta)
+        self.pasta.mkdir(parents=True, exist_ok=True)
+        self.messages = self
+
+    def parse(self, **pedido):
+        r = self.cliente.messages.parse(**pedido)
+        if r.stop_reason == "end_turn" and r.parsed_output is not None:
+            (self.pasta / f"{chave(pedido)}.json").write_text(r.parsed_output.model_dump_json(), encoding="utf-8")
+        return r
 
 
 class ClienteGravado:

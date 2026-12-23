@@ -16,15 +16,16 @@ MOTIVO_CONFLITO_BASE = "conflito com a base: preço diferente para a mesma vigê
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS arquivos (
-    sha256 TEXT PRIMARY KEY, hash_conteudo TEXT, resultado TEXT NOT NULL, aprovado_em TEXT);
+    sha256 TEXT PRIMARY KEY, hash_conteudo TEXT, resultado TEXT NOT NULL, aprovado_em TEXT, hash_linhas TEXT);
 CREATE INDEX IF NOT EXISTS arquivos_conteudo ON arquivos (hash_conteudo);
 CREATE TABLE IF NOT EXISTS itens (
     id INTEGER PRIMARY KEY, chave TEXT UNIQUE NOT NULL, fornecedor_chave TEXT NOT NULL,
     fornecedor TEXT NOT NULL, codigo TEXT, produto TEXT NOT NULL, variacao TEXT, unidade TEXT);
 CREATE TABLE IF NOT EXISTS versoes (
     id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES itens (id), preco TEXT NOT NULL,
-    vigencia TEXT NOT NULL, arquivo_sha TEXT NOT NULL, gravado_em TEXT NOT NULL);
+    vigencia TEXT NOT NULL, arquivo_sha TEXT NOT NULL, gravado_em TEXT NOT NULL, moeda TEXT NOT NULL DEFAULT 'BRL');
 """
+COLUNAS_NOVAS = [("arquivos", "hash_linhas", "TEXT"), ("versoes", "moeda", "TEXT NOT NULL DEFAULT 'BRL'")]
 
 
 MOTIVO_PESSOA = "conferido pela pessoa"
@@ -46,18 +47,22 @@ class Base:
         caminho.parent.mkdir(parents=True, exist_ok=True)
         self.con = sqlite3.connect(str(caminho), check_same_thread=False)
         self.con.executescript(ESQUEMA)
+        for tabela, coluna, tipo in COLUNAS_NOVAS:  # base criada por versão anterior
+            if coluna not in {c[1] for c in self.con.execute(f"PRAGMA table_info({tabela})")}:
+                self.con.execute(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo}")
+        self.con.execute("CREATE INDEX IF NOT EXISTS arquivos_linhas ON arquivos (hash_linhas)")
 
     def fechar(self) -> None:
         self.con.close()
 
     # arquivos ---------------------------------------------------------------
-    def buscar(self, sha: str | None = None, hash_conteudo: str | None = None) -> ResultadoArquivo | None:
+    def buscar(self, sha: str | None = None, hash_conteudo: str | None = None,
+               hash_linhas: str | None = None) -> ResultadoArquivo | None:
         linha = None
-        if sha:
-            linha = self.con.execute("SELECT resultado, aprovado_em FROM arquivos WHERE sha256 = ?", (sha,)).fetchone()
-        if linha is None and hash_conteudo:
-            linha = self.con.execute("SELECT resultado, aprovado_em FROM arquivos WHERE hash_conteudo = ? LIMIT 1",
-                                     (hash_conteudo,)).fetchone()
+        for coluna, valor in (("sha256", sha), ("hash_conteudo", hash_conteudo), ("hash_linhas", hash_linhas)):
+            if linha is None and valor:
+                linha = self.con.execute(f"SELECT resultado, aprovado_em FROM arquivos WHERE {coluna} = ? "
+                                         "ORDER BY rowid LIMIT 1", (valor,)).fetchone()
         if linha is None:
             return None
         r = ResultadoArquivo.model_validate_json(linha[0])
@@ -67,8 +72,8 @@ class Base:
 
     def registrar(self, r: ResultadoArquivo) -> None:
         with self.con:
-            self.con.execute("INSERT OR REPLACE INTO arquivos (sha256, hash_conteudo, resultado, aprovado_em) "
-                             "VALUES (?, ?, ?, NULL)", (r.sha256, r.hash_conteudo, r.model_dump_json()))
+            self.con.execute("INSERT OR REPLACE INTO arquivos (sha256, hash_conteudo, hash_linhas, resultado, aprovado_em) "
+                             "VALUES (?, ?, ?, ?, NULL)", (r.sha256, r.hash_conteudo, r.hash_linhas, r.model_dump_json()))
 
     # itens ------------------------------------------------------------------
     def _item(self, k: str) -> int | None:
@@ -106,7 +111,7 @@ class Base:
             chaves.add(k)
             vigencia = linha.vigencia or hoje
             dados = dict(fornecedor=linha.fornecedor, codigo=linha.codigo, produto=linha.produto,
-                         variacao=linha.variacao, preco_novo=linha.preco, vigencia_nova=linha.vigencia)
+                         variacao=linha.variacao, preco_novo=linha.preco, moeda=linha.moeda, vigencia_nova=linha.vigencia)
             item = self._item(k)
             if item is None:
                 mudancas.append(Mudanca(classificacao="novo", **dados))
@@ -167,9 +172,9 @@ class Base:
                     preco, vigencia_anterior = self._ultima_versao(item)
                     if preco == linha.preco or vigencia <= vigencia_anterior:
                         continue
-                self.con.execute("INSERT INTO versoes (item_id, preco, vigencia, arquivo_sha, gravado_em) "
-                                 "VALUES (?, ?, ?, ?, ?)",
-                                 (item, str(linha.preco), vigencia.isoformat(), sha, quando.isoformat()))
+                self.con.execute("INSERT INTO versoes (item_id, preco, moeda, vigencia, arquivo_sha, gravado_em) "
+                                 "VALUES (?, ?, ?, ?, ?, ?)",
+                                 (item, str(linha.preco), linha.moeda, vigencia.isoformat(), sha, quando.isoformat()))
             r.aprovado_em = quando
             self.con.execute("UPDATE arquivos SET aprovado_em = ?, resultado = ? WHERE sha256 = ?",
                              (quando.isoformat(), r.model_dump_json(), sha))
@@ -178,11 +183,11 @@ class Base:
     def vigentes(self) -> list[Linha]:
         """Preço mais recente de cada item da base."""
         sql = """
-            SELECT i.fornecedor, i.codigo, i.produto, i.variacao, i.unidade, v.preco, v.vigencia
+            SELECT i.fornecedor, i.codigo, i.produto, i.variacao, i.unidade, v.preco, v.moeda, v.vigencia
             FROM itens i
             JOIN versoes v ON v.id = (SELECT id FROM versoes WHERE item_id = i.id
                                       ORDER BY vigencia DESC, id DESC LIMIT 1)
             ORDER BY i.fornecedor, i.produto, i.variacao"""
-        return [Linha(fornecedor=f, codigo=c, produto=p, variacao=v, unidade=u, preco=Decimal(preco),
+        return [Linha(fornecedor=f, codigo=c, produto=p, variacao=v, unidade=u, preco=Decimal(preco), moeda=moeda,
                       preco_texto=preco, vigencia=date.fromisoformat(vig), pagina=0, arquivo="base")
-                for f, c, p, v, u, preco, vig in self.con.execute(sql)]
+                for f, c, p, v, u, preco, moeda, vig in self.con.execute(sql)]

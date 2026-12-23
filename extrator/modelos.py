@@ -35,6 +35,7 @@ class Linha(BaseModel):
     unidade: str | None = None
     preco: Decimal | None
     preco_texto: str
+    moeda: str = "BRL"
     vigencia: date | None = None
     pagina: int
     arquivo: str
@@ -56,6 +57,7 @@ class Mudanca(BaseModel):
     variacao: str | None = None
     preco_anterior: Decimal | None = None
     preco_novo: Decimal | None = None
+    moeda: str = "BRL"
     vigencia_anterior: date | None = None
     vigencia_nova: date | None = None
 
@@ -70,6 +72,7 @@ class ResultadoArquivo(BaseModel):
     arquivo: str
     sha256: str
     hash_conteudo: str | None = None
+    hash_linhas: str | None = None  # dos itens e preços extraídos: acha o mesmo conteúdo em outro formato
     fornecedor: str | None = None
     cnpj: str | None = None
     fornecedor_chave: str | None = None

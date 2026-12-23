@@ -91,9 +91,9 @@ def test_separador_suspeito():
 
 
 def test_converter_data():
-    assert n.converter_data("01/12/2026") == date(2026, 12, 1)
-    assert n.converter_data("31/02/2026") is None
-    assert n.converter_data(None) is None
+    assert n.converter_periodo("01/12/2026") == date(2026, 12, 1)
+    assert n.converter_periodo("31/02/2026") is None
+    assert n.converter_periodo(None) is None
 
 
 def test_encontrar_vigencia():
@@ -160,3 +160,57 @@ def test_periodo_confirmado_pelo_valor_no_texto():
     assert n.data_confirmada("1º semestre de 2027", "lista do 1o semestre de 2027") == date(2027, 1, 1)
     assert n.data_confirmada("fevereiro/2027", "Tabela de janeiro de 2027") is None
     assert n.data_confirmada("junho/2027", "válida até junho/2027", fim=True) == date(2027, 6, 30)
+
+
+def test_formato_sem_centavos_vale_o_milhar_do_documento():
+    assert n.detectar_formato(["Jequitibá $3,370 $3,830 $4,550 $740"]) == "us"
+    assert n.detectar_formato(["Areal 1.260 2.100 2.520 483"]) == "br"
+    assert n.detectar_formato(["R$ 1.234,56 e 3,370"]) == "br"  # centavos pesam mais que milhar
+    assert n.converter_preco("$3,370", n.detectar_formato(["$3,370 $4,550"])) == Decimal("3370")
+
+
+def test_tres_casas_depois_do_separador_decimal_e_suspeito():
+    assert n.separador_suspeito("$3,370", "br")
+    assert n.separador_suspeito("1.260", "us")
+    assert not n.separador_suspeito("3,37", "br")
+    assert not n.separador_suspeito("1.260", "br")
+    assert not n.separador_suspeito("3,370.00", "us")
+
+
+def test_datas_em_outros_formatos():
+    assert n.converter_periodo("2026.11.08") == date(2026, 11, 8)
+    assert n.converter_periodo("2026-11-08") == date(2026, 11, 8)
+    assert n.converter_periodo("Jan 15, 2027") == date(2027, 1, 15)
+    assert n.converter_periodo("15 de janeiro de 2027") == date(2027, 1, 15)
+    assert n.converter_periodo("July, 2026") == date(2026, 7, 1)
+    assert n.converter_periodo("fev 2027") == date(2027, 2, 1)
+    assert n.converter_periodo("01/2027") == date(2027, 1, 1)
+    assert n.converter_periodo("jan/fev 2027") == date(2027, 1, 1)
+    assert n.converter_periodo("jan/fev 2027", fim=True) == date(2027, 2, 28)
+    assert n.converter_periodo("2026.13.08") is None
+
+
+def test_vigencia_com_rotulos_e_formatos_novos():
+    assert n.encontrar_vigencia("TP_JAR | Em vigor a partir de 2026.11.08 | Preços sujeitos a IVA") == date(2026, 11, 8)
+    assert n.encontrar_vigencia("Prices as of July, 2026") == date(2026, 7, 1)
+    assert n.encontrar_vigencia("Sonhaluz      Tabela lojista Sudeste\n   jan/fev 2027") == date(2027, 1, 1)
+    assert n.encontrar_vigencia("PEDRAS MONTE\nTabela 01/2027, válida até 28/02/2027.") == date(2027, 1, 1)
+    assert n.encontrar_validade("Tabela 01/2027, válida até 28/02/2027.") == date(2027, 2, 28)
+
+
+def test_data_da_ia_se_confirma_pelo_valor():
+    texto = "Issued / Emissão Valid / Validade\nDec 15, 2026   Jan 15, 2027 – Jul 14, 2027"
+    assert n.data_confirmada("Jan 15, 2027", texto) == date(2027, 1, 15)
+    assert n.data_confirmada("15/01/2027", texto) == date(2027, 1, 15)
+    assert n.data_confirmada("Jul 14, 2027", texto, fim=True) == date(2027, 7, 14)
+    assert n.data_confirmada("16/01/2027", texto) is None
+    assert n.data_confirmada("2026.11.08", "Em vigor a partir de 2026.11.08") == date(2026, 11, 8)
+
+
+def test_detectar_moeda_pelo_sinal_ou_pelo_nome():
+    assert n.detectar_moeda(["Preço € 62,45", "€ 70,00"]) == "EUR"
+    assert n.detectar_moeda(["Price $3,370"]) == "USD"
+    assert n.detectar_moeda(["US$ 1.180,00 e USD 2.000,00"]) == "USD"
+    assert n.detectar_moeda(["R$ 189,90 e R$ 10,00; frete US$ 5"]) == "BRL"
+    assert n.detectar_moeda(["Valores em euros, sem IVA"]) == "EUR"
+    assert n.detectar_moeda(["Preço 189,90"]) is None

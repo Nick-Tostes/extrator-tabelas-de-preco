@@ -4,6 +4,7 @@ portão → já processado? → leitura → mapa promovido ou IA → conferênci
 """
 
 import hashlib
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -19,8 +20,9 @@ from extrator.ia import LinhaIA, ResultadoIA, custo_usd
 from extrator.leitura import ler_paginas
 from extrator.mapa import Mapa, Quebra, aplicar, assinatura, mesmas_linhas
 from extrator.modelos import Linha, Pagina, ResultadoArquivo
+from extrator.normalizar import fornecedor as chave_fornecedor
 from extrator.normalizar import (Formato, cnpj_confirmado, converter_periodo, converter_preco, data_confirmada,
-                                 detectar_formato, encontrar_validade, encontrar_vigencia, texto)
+                                 detectar_formato, detectar_moeda, encontrar_validade, encontrar_vigencia, texto)
 from extrator.portao import Recusado, nome_seguro, validar
 
 MOTIVO_DISCORDA = "mapa e IA discordam nesta linha"
@@ -29,6 +31,7 @@ MOTIVO_FORA_DE_CONTEXTO = "página marcada como fora de contexto"
 MOTIVO_NAO_E_TABELA = "o documento pode não ser uma tabela de preços de fornecedor"
 RECUSA_NAO_E_TABELA = "Este arquivo não parece ser uma tabela de preços de fornecedor."
 RECUSA_SEM_PRECOS = "Não encontrei preços neste arquivo."
+RECUSA_SERVICO = "Este arquivo parece ser uma tabela de frete ou de serviço, não de produtos."
 RECUSA_ILEGIVEL = "Não consegui ler o arquivo: a imagem está ilegível. Envie uma versão mais nítida."
 RECUSA_EM_BRANCO = "O arquivo está em branco."
 RECUSA_FALHA_API = "Não consegui consultar a IA agora. Tente de novo em alguns minutos."
@@ -48,6 +51,7 @@ class _Extracao:
     vigencia_inicio: str | None
     linhas: list[LinhaIA]
     valida_ate: str | None = None
+    moeda: str | None = None
     fora_de_contexto: list[int] = field(default_factory=list)
     com_instrucao: list[int] = field(default_factory=list)
     discordantes: Counter = field(default_factory=Counter)
@@ -68,6 +72,17 @@ def _hash_conteudo(paginas: list[Pagina]) -> str | None:
     if not paginas or not all(p.tem_texto for p in paginas):
         return None
     return hashlib.sha256(texto(" ".join(p.texto for p in paginas)).encode("utf-8")).hexdigest()
+
+
+def _hash_linhas(linhas: list[Linha], fornecedor: str) -> str | None:
+    """Itens e preços extraídos, sem a vigência: o mesmo conteúdo em outro formato (escaneado, outro layout).
+    Vale o nome do fornecedor, porque o CNPJ só se confirma com texto, e as palavras de produto e variação
+    juntas, sem o código: a IA pode dividir "Alvorada Base box" + "Casal" de outro jeito em cada leitura."""
+    itens = sorted(" ".join(sorted(re.findall(r"\w+", texto(f"{l.produto} {l.variacao or ''}")))) + f"|{l.preco}|{l.moeda}"
+                   for l in linhas)
+    if not itens:
+        return None
+    return hashlib.sha256("\n".join([chave_fornecedor(fornecedor), *itens]).encode("utf-8")).hexdigest()
 
 
 def _paginas_uteis(paginas: list[Pagina]) -> tuple[list[Pagina], list[str]]:
@@ -138,13 +153,15 @@ def _extrair(paginas: list[Pagina], formato: Formato, ctx: Contexto, r: Resultad
                              mapa_promovido=mapa)
 
     res = _usar_ia(paginas, ctx, r)
+    if not res.e_tabela and res.motivo_se_nao_for_tabela == "servico":
+        raise Recusado(RECUSA_SERVICO)
     if not res.linhas and not res.paginas_falhas:
         if res.motivo_se_nao_for_tabela == "ilegivel":
             raise Recusado(RECUSA_ILEGIVEL)
         sem_precos = res.e_tabela or res.motivo_se_nao_for_tabela == "sem_precos"
         raise Recusado(RECUSA_SEM_PRECOS if sem_precos else RECUSA_NAO_E_TABELA)
     cnpj = cnpj_confirmado(res.cnpj, paginas)
-    extracao = _Extracao(res.fornecedor, cnpj, res.vigencia_inicio, res.linhas, valida_ate=res.valida_ate,
+    extracao = _Extracao(res.fornecedor, cnpj, res.vigencia_inicio, res.linhas, valida_ate=res.valida_ate, moeda=res.moeda,
                          fora_de_contexto=res.paginas_fora_de_contexto, com_instrucao=res.paginas_com_instrucao,
                          parcial=bool(res.paginas_falhas),
                          e_tabela=res.e_tabela)
@@ -209,13 +226,19 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
         r.alertas.append("vigência não encontrada no PDF; coluna Vigência em branco")
     fim = _data(ext.valida_ate, documento, encontrar_validade(documento), bool(com_imagem), "validade", r.alertas,
                 fim=True)
+    # o sinal no texto vale mais; sem ele, a moeda que a IA indicar (imagem, país do fornecedor); senão, BRL
+    no_texto = detectar_moeda([p.texto for p in paginas])
+    moeda = no_texto or ext.moeda or "BRL"
+    if moeda != "BRL":
+        origem = "" if no_texto else " (indicada pela IA, sem sinal de moeda no texto)"
+        r.alertas.append(f"preços em {moeda}{origem}: a planilha não converte moeda")
     fornecedor = ext.fornecedor.strip()
     forn_chave = ctx.base.resolver_fornecedor(fornecedor, ext.cnpj)
     linhas = []
     for l in ext.linhas:
         linha = Linha(fornecedor=fornecedor, cnpj=ext.cnpj, codigo=_limpo(l.codigo), produto=l.produto.strip(),
                       variacao=_limpo(l.variacao), unidade=_limpo(l.unidade),
-                      preco=converter_preco(l.preco_texto, formato), preco_texto=l.preco_texto,
+                      preco=converter_preco(l.preco_texto, formato), preco_texto=l.preco_texto, moeda=moeda,
                       vigencia=inicio, pagina=l.pagina, arquivo=r.arquivo,
                       observacao=_limpo(l.observacao))
         if l.promocao_ate:
@@ -224,6 +247,8 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
             linha.marcar(MOTIVO_INSTRUCAO)
         if l.corrigido_por_errata:
             linha.marcar(MOTIVO_ERRATA)
+        if _limpo(l.inconsistencia):
+            linha.marcar(f"documento inconsistente: {l.inconsistencia.strip()}")
         if l.pagina in ext.fora_de_contexto:
             linha.marcar(MOTIVO_FORA_DE_CONTEXTO)
         if not ext.e_tabela:
@@ -254,6 +279,10 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
         r.alertas.append("muitos itens novos e muitos sumidos do mesmo fornecedor: "
                          "os nomes podem ter mudado; confira antes de aprovar")
     r.fornecedor, r.cnpj, r.fornecedor_chave, r.linhas = fornecedor, ext.cnpj, forn_chave, linhas
+    r.hash_linhas = _hash_linhas(linhas, fornecedor)
+
+
+_SEM_CUSTO = dict(tokens_entrada=0, tokens_saida=0, custo_usd=Decimal("0"))  # repetido achado antes da IA
 
 
 def processar_arquivo(nome: str, dados: bytes, ctx: Contexto, agora: datetime | None = None) -> ResultadoArquivo:
@@ -266,8 +295,8 @@ def processar_arquivo(nome: str, dados: bytes, ctx: Contexto, agora: datetime | 
     anterior = ctx.base.buscar(sha=arquivo.sha256)
     if anterior is not None:
         if anterior.arquivo != arquivo.nome:  # o mesmo arquivo, renomeado
-            return anterior.model_copy(update=dict(arquivo=arquivo.nome, original=anterior.arquivo))
-        return anterior
+            return anterior.model_copy(update=dict(arquivo=arquivo.nome, original=anterior.arquivo, **_SEM_CUSTO))
+        return anterior.model_copy(update=_SEM_CUSTO)
     try:
         paginas = ler_paginas(arquivo)
     except Recusado as erro:
@@ -279,7 +308,7 @@ def processar_arquivo(nome: str, dados: bytes, ctx: Contexto, agora: datetime | 
         anterior = ctx.base.buscar(hash_conteudo=hash_conteudo)
         if anterior is not None:
             copia = anterior.model_copy(update=dict(
-                arquivo=arquivo.nome, sha256=arquivo.sha256, aprovado_em=None, original=anterior.arquivo))
+                arquivo=arquivo.nome, sha256=arquivo.sha256, aprovado_em=None, original=anterior.arquivo, **_SEM_CUSTO))
             ctx.base.registrar(copia)
             return copia
 
@@ -312,6 +341,13 @@ def processar_arquivo(nome: str, dados: bytes, ctx: Contexto, agora: datetime | 
     if ext.parcial:
         r.alertas.append("páginas não lidas; o arquivo não foi guardado e pode ser reenviado")
         return r
+    anterior = ctx.base.buscar(hash_linhas=r.hash_linhas) if r.hash_linhas else None
+    if anterior is not None:  # o custo é o desta leitura, que descobriu a repetição
+        copia = anterior.model_copy(update=dict(
+            arquivo=arquivo.nome, sha256=arquivo.sha256, aprovado_em=None, original=anterior.arquivo,
+            tokens_entrada=r.tokens_entrada, tokens_saida=r.tokens_saida, custo_usd=r.custo_usd))
+        ctx.base.registrar(copia)
+        return copia
     ctx.base.registrar(r)
     return r
 

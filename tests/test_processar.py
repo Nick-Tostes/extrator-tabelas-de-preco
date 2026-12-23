@@ -19,6 +19,7 @@ from extrator.processar import (MOTIVO_DISCORDA, MOTIVO_FORA_DE_CONTEXTO, MOTIVO
                                 processar_arquivo)
 from fabrica.pdfs import EXE_RENOMEADO, FORNECEDOR, ITENS, pdf_em_branco, pdf_escaneado, pdf_instrucao, pdf_linhas
 from falsos import AGORA, linhas_ia
+from fabrica.pdfs import br
 
 EXTRA = ("MS-4001", "Lixa", "grão 120", "folha", Decimal("2.50"))
 
@@ -97,8 +98,9 @@ def test_mapa_promovido_que_quebra_volta_para_a_ia(ctx):
 
 def test_mapa_promovido_com_muitas_linhas_para_conferir_volta_para_a_ia(ctx):
     _promover(ctx)
-    ctx.ia.linhas = linhas_ia(ITENS)
-    r = processar_arquivo("i.pdf", pdf_instrucao(), ctx, AGORA)
+    novos = _variar(ITENS, Decimal(7))  # outros preços: com os mesmos, seria repetido
+    ctx.ia.linhas = linhas_ia(novos)
+    r = processar_arquivo("i.pdf", pdf_instrucao(novos), ctx, AGORA)
     assert r.caminho == "ia-texto"
     assert any("muitas linhas para conferir" in a for a in r.alertas)
 
@@ -148,11 +150,11 @@ def test_cnpj_inventado_pela_ia_nao_e_usado(ctx):
 def test_fornecedor_com_cnpj_e_depois_so_com_nome_nao_duplica_a_base(ctx):
     _rodar(ctx, ITENS, "a.pdf", aprovar_depois=True)
     ctx.ia.cnpj = None
-    ctx.ia.linhas = linhas_ia(ITENS)
-    r = processar_arquivo("b.pdf", pdf_linhas(ITENS, cnpj="não informado"), ctx, AGORA)
-    assert Counter(m.classificacao for m in r.mudancas) == {"igual": 4}
+    ctx.ia.linhas = linhas_ia(ITENS + [EXTRA])  # com os mesmos itens, seria repetido
+    r = processar_arquivo("b.pdf", pdf_linhas(ITENS + [EXTRA], cnpj="não informado"), ctx, AGORA)
+    assert Counter(m.classificacao for m in r.mudancas) == {"igual": 4, "novo": 1}
     aprovar(r.sha256, ctx, AGORA)
-    assert len(ctx.base.vigentes()) == 4
+    assert len(ctx.base.vigentes()) == 5
 
 
 def test_resultado_com_pagina_falha_nao_fica_registrado(ctx):
@@ -178,12 +180,13 @@ def test_mapa_promovido_nao_roda_com_pagina_sem_texto(ctx):
     _promover(ctx)
     promovido = ctx.mapas.listar()[0]
     escritor = PdfWriter()
-    for dados in (pdf_linhas(ITENS), pdf_escaneado()):
+    novos = _variar(ITENS, Decimal(7))  # outros preços: com os mesmos, seria repetido
+    for dados in (pdf_linhas(novos), pdf_escaneado(novos)):
         escritor.append(PdfReader(BytesIO(dados)))
     buf = BytesIO()
     escritor.write(buf)
     antes = ctx.ia.chamadas
-    ctx.ia.linhas = linhas_ia(ITENS)
+    ctx.ia.linhas = linhas_ia(novos)
     r = processar_arquivo("misto.pdf", buf.getvalue(), ctx, AGORA)
     assert r.caminho != "mapa" and ctx.ia.chamadas == antes + 1
     assert [(m.id, m.estado) for m in ctx.mapas.listar()] == [(promovido.id, "promovido")]
@@ -407,3 +410,62 @@ def test_recusa_diz_o_motivo_da_ia(ctx):
     ctx.ia.motivo_se_nao_for_tabela = "sem_precos"
     r = processar_arquivo("b.pdf", pdf_linhas(vigencia="02/12/2026"), ctx, AGORA)
     assert r.recusa == "Não encontrei preços neste arquivo."
+
+
+def test_moeda_do_documento_vai_para_as_linhas_com_alerta(ctx):
+    r = processar_arquivo("eur.pdf", pdf_linhas(simbolo="€"), ctx, AGORA)
+    assert {l.moeda for l in r.linhas} == {"EUR"} and r.para_conferir == 0
+    assert "preços em EUR: a planilha não converte moeda" in r.alertas
+    real = processar_arquivo("brl.pdf", pdf_linhas(_variar(ITENS, Decimal(1))), ctx, AGORA)
+    assert {l.moeda for l in real.linhas} == {"BRL"} and not any("moeda" in a for a in real.alertas)
+
+
+def test_moeda_da_ia_vale_em_pdf_escaneado(ctx):
+    ctx.ia.moeda = "USD"
+    r = processar_arquivo("e.pdf", pdf_escaneado(), ctx, AGORA)
+    assert {l.moeda for l in r.linhas} == {"USD"}
+
+
+def test_mesmos_itens_e_precos_em_outro_arquivo_viram_repetido(ctx):
+    processar_arquivo("texto.pdf", pdf_linhas(), ctx, AGORA)
+    escaneado = pdf_escaneado()
+    r = processar_arquivo("escaneado.pdf", escaneado, ctx, AGORA)
+    assert r.repetido and r.original == "texto.pdf"
+    assert r.custo_usd > 0  # a leitura deste arquivo custou, e o custo aparece
+    assert ctx.base.buscar(sha=r.sha256) is not None
+    de_novo = processar_arquivo("escaneado.pdf", escaneado, ctx, AGORA)
+    assert de_novo.repetido and ctx.ia.chamadas == 2 and de_novo.custo_usd == 0
+
+
+def test_tabela_de_frete_e_recusada(ctx):
+    from extrator.processar import RECUSA_SERVICO
+    ctx.ia.e_tabela, ctx.ia.motivo_se_nao_for_tabela = False, "servico"
+    r = processar_arquivo("frete.pdf", pdf_linhas(), ctx, AGORA)
+    assert r.caminho == "recusado" and r.recusa == RECUSA_SERVICO and r.custo_usd > 0
+
+
+def test_inconsistencia_do_documento_vai_para_conferir(ctx):
+    from extrator.conferencia import prioridade
+    linhas = linhas_ia(ITENS)
+    linhas[0] = linhas[0].model_copy(update={"inconsistencia": "código de cor de outro produto"})
+    ctx.ia.linhas = linhas
+    r = processar_arquivo("i.pdf", pdf_linhas(), ctx, AGORA)
+    assert r.linhas[0].motivos == ["documento inconsistente: código de cor de outro produto"]
+    assert prioridade(r.linhas[0]) == "alta"
+
+
+def test_sem_sinal_de_moeda_vale_a_da_ia_com_alerta(ctx):
+    ctx.ia.moeda = "EUR"
+    r = processar_arquivo("pt.pdf", pdf_linhas(simbolo=""), ctx, AGORA)
+    assert {l.moeda for l in r.linhas} == {"EUR"}
+    assert ("preços em EUR (indicada pela IA, sem sinal de moeda no texto): a planilha não converte moeda"
+            in r.alertas)
+
+
+def test_repetido_mesmo_com_produto_e_variacao_divididos_de_outro_jeito(ctx):
+    from extrator.ia import LinhaIA
+    processar_arquivo("texto.pdf", pdf_linhas(), ctx, AGORA)
+    ctx.ia.linhas = [LinhaIA(produto=f"{p} {v}", variacao=None, codigo=None, unidade=u, preco_texto=f"R$ {br(preco)}",
+                             pagina=1) for c, p, v, u, preco in ITENS]
+    r = processar_arquivo("escaneado.pdf", pdf_escaneado(), ctx, AGORA)
+    assert r.repetido and r.original == "texto.pdf"

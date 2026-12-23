@@ -58,8 +58,8 @@ def _topo(fornecedor, cnpj, vigencia):
 
 
 def pdf_linhas(itens=ITENS, fornecedor=FORNECEDOR, cnpj=CNPJ, vigencia="01/12/2026",
-               cabecalho=CABECALHO, titulo="Tabela de preços", extra=()) -> bytes:
-    dados = [list(cabecalho)] + [[c, p, v, u, f"R$ {br(preco)}"] for c, p, v, u, preco in itens]
+               cabecalho=CABECALHO, titulo="Tabela de preços", extra=(), simbolo="R$") -> bytes:
+    dados = [list(cabecalho)] + [[c, p, v, u, f"{simbolo} {br(preco)}"] for c, p, v, u, preco in itens]
     tabela = Table(dados, style=_GRADE, repeatRows=1)
     return _documento(_topo(fornecedor, cnpj, vigencia) + list(extra) + [tabela], titulo)
 

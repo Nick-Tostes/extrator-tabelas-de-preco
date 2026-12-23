@@ -23,13 +23,14 @@ import openpyxl
 from extrator import config
 from extrator.aprendizado import MapaStore
 from extrator.base import Base
+from extrator.conferencia import prioridade
 from extrator.modelos import Linha
 from extrator.normalizar import SEPARADOR_PARTES, converter_preco, texto
 from extrator.processar import Contexto, aprovar, processar_arquivo
 
 METRICAS = ["esperadas", "certas", "preco_errado", "faltando", "a_mais", "erro_silencioso"]
 CAMPOS = ["arquivo", "caso", "status_esperado", "status_obtido", "status_ok", "caminho", *METRICAS, "linhas", "para_conferir", "pct_conferir",
-          "tokens_entrada", "tokens_saida", "custo_usd", "segundos", "alertas"]
+          "conferir_alta", "tokens_entrada", "tokens_saida", "custo_usd", "segundos", "alertas"]
 
 
 def ler_gabarito(caminho: Path) -> list[tuple[str, str, Decimal]]:
@@ -223,6 +224,7 @@ def avaliar_casos(pasta: Path, ctx: Contexto) -> list[dict]:
             "linhas": len(r.linhas) if r else 0,
             "para_conferir": r.para_conferir if r else 0,
             "pct_conferir": round(100 * r.para_conferir / len(r.linhas), 1) if r and r.linhas else 0.0,
+            "conferir_alta": sum(1 for l in r.linhas if prioridade(l) == "alta") if r else 0,
             "tokens_entrada": r.tokens_entrada if r else 0,
             "tokens_saida": r.tokens_saida if r else 0,
             "custo_usd": r.custo_usd if r else None,
@@ -249,6 +251,7 @@ def avaliar(pasta: Path, ctx: Contexto) -> list[dict]:
             "linhas": len(r.linhas),
             "para_conferir": r.para_conferir,
             "pct_conferir": round(100 * r.para_conferir / len(r.linhas), 1) if r.linhas else 0.0,
+            "conferir_alta": sum(1 for l in r.linhas if prioridade(l) == "alta"),
             "tokens_entrada": r.tokens_entrada,
             "tokens_saida": r.tokens_saida,
             "custo_usd": r.custo_usd,
@@ -270,7 +273,7 @@ def escrever_relatorio(linhas: list[dict], pasta_saida: Path, modelo: str) -> Pa
         escritor.writeheader()
         escritor.writerows(linhas)
 
-    total = {k: sum(l[k] or 0 for l in linhas) for k in [*METRICAS, "linhas", "para_conferir"]}
+    total = {k: sum(l[k] or 0 for l in linhas) for k in [*METRICAS, "linhas", "para_conferir", "conferir_alta"]}
     custo = sum((l["custo_usd"] or Decimal(0) for l in linhas), Decimal(0))
     pct = round(100 * total["para_conferir"] / total["linhas"], 1) if total["linhas"] else 0.0
     casos = any("caso" in l for l in linhas)
@@ -290,6 +293,8 @@ def escrever_relatorio(linhas: list[dict], pasta_saida: Path, modelo: str) -> Pa
     md.append(f"| **Total** | {'| | | ' if casos else ''}| {total['esperadas']} | {total['certas']} | {total['preco_errado']} | "
               f"{total['faltando']} | {total['a_mais']} | {total['erro_silencioso']} | {pct} | "
               f"{round(custo, 4)} | |")
+    pct_alta = round(100 * total["conferir_alta"] / total["linhas"], 1) if total["linhas"] else 0.0
+    md += ["", f"linhas para conferir: {pct}% ({pct_alta}% com prioridade alta)"]
     if casos:
         certos = sum(1 for l in linhas if l["status_ok"])
         md += ["", f"casos com status certo: {certos} de {len(linhas)}"]

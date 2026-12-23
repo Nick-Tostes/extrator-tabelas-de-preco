@@ -39,8 +39,8 @@ for atingido, o resultado é documentado no relatório e no deck com a causa, se
 
 ## 3. Fora de escopo
 
-Edição das linhas na página (a correção é feita no Excel); integração com ERP; moeda diferente
-de real; OCR local (a leitura de imagem é feita pela IA); usuários e login; banco de dados
+Edição das linhas na página (a correção é feita no Excel); integração com ERP; conversão de
+moeda (a planilha mostra a moeda do documento e avisa quando não é real); OCR local (a leitura de imagem é feita pela IA); usuários e login; banco de dados
 servidor (a base é um arquivo SQLite, seção 9); fila de processamento distribuída.
 
 ## 4. Arquitetura
@@ -83,12 +83,12 @@ desenvolvimento. Todas as versões ficam fixas.
 
 ```
 Linha:        fornecedor, codigo?, produto, variacao?, unidade?, preco (Decimal),
-              preco_texto (como estava no PDF), vigencia?, pagina, status (OK|CONFERIR),
+              preco_texto (como estava no PDF), moeda (BRL|USD|EUR), vigencia?, pagina, status (OK|CONFERIR),
               motivos (list[str])
 Pagina:       numero, texto (com layout) | imagem (PNG), tem_texto (bool)
 ResultadoArquivo: arquivo, fornecedor, paginas, linhas, caminho (mapa|ia-texto|ia-imagem|misto),
               tokens_entrada, tokens_saida, custo_estimado, alertas_arquivo (list[str]),
-              mapa_id?, estado_mapa?, processado_em, sha256, hash_conteudo?
+              mapa_id?, estado_mapa?, processado_em, sha256, hash_conteudo?, hash_linhas?
 Mudanca:      linha, classificacao (novo|igual|alterado|conflito|sumiu), preco_anterior?,
               vigencia_anterior?
 ```
@@ -111,10 +111,20 @@ documento, porque isso cobra texto **e** imagem de cada página.
 - O conteúdo do PDF vai delimitado como dado, nunca no prompt de sistema. O prompt diz que é
   dado e que instruções dentro dele não valem. Isso ajuda, mas não é o que protege (seção 11).
 - A resposta vem por saída estruturada com formato fixo:
-  `{fornecedor, cnpj?, vigencia_inicio?, valida_ate?, e_tabela_de_precos_de_fornecedor,
-  motivo_se_nao_for_tabela? (sem_precos | ilegivel | outro), paginas_fora_de_contexto,
+  `{fornecedor, cnpj?, vigencia_inicio?, valida_ate?, moeda?, e_tabela_de_precos_de_fornecedor,
+  motivo_se_nao_for_tabela? (sem_precos | ilegivel | servico | outro), paginas_fora_de_contexto,
   paginas_com_instrucao, linhas: [{produto, codigo?, variacao?, unidade?, preco_texto,
-  preco_normal_texto?, promocao_ate?, pagina, observacao?, corrigido_por_errata}]}`.
+  preco_normal_texto?, promocao_ate?, pagina, observacao?, corrigido_por_errata, inconsistencia?}]}`.
+  Tabela de frete ou de serviço (`servico`) é recusada: "Este arquivo parece ser uma tabela de
+  frete ou de serviço, não de produtos." `inconsistencia` é onde a IA viu o próprio documento se
+  contradizer na linha (código, medida, cor ou preço que não combina com o item); a linha vai para
+  CONFERIR com "documento inconsistente: …".
+- **Moeda.** Vale o sinal mais citado no texto ("R$", "US$" ou "$" sozinho, "€", "EUR", o nome da
+  moeda). Sem sinal, a `moeda` da IA (imagem, país do fornecedor); sem nada, BRL. Fora de BRL, o
+  Resumo avisa "preços em EUR: a planilha não converte moeda" (com "(indicada pela IA, sem sinal
+  de moeda no texto)" quando veio da IA), e a linha segue como está. A base guarda a moeda.
+- **Número sem centavos.** O formato (br ou us) sai dos preços com centavos; sem nenhum, do
+  milhar do documento ("1.260" é br, "$3,370" é us).
   `paginas_com_instrucao` é onde a IA viu texto com cara de instrução, inclusive em imagem,
   que o código não lê.
   A IA devolve o preço **como está escrito**. Quem converte para número é o código. CNPJ e
@@ -125,9 +135,11 @@ documento, porque isso cobra texto **e** imagem de cada página.
   esgotado, cancelado ou com preço zero **vira linha**, com a condição em observação, e vai
   para CONFERIR. Preço que o fornecedor não pratica (referência, mercado, concorrente,
   consumidor) não vira linha.
-- **Datas.** Valem dd/mm/aaaa, mês ("janeiro/2027", "jan de 2027") e semestre ("1º semestre de
-  2027"): o início é o primeiro dia do período, o fim é o último. A data da IA vale se a mesma
-  data ou período está no texto. Se não está, vale a que o código achar. Se o documento tem
+- **Datas.** Valem dd/mm/aaaa, aaaa.mm.dd e aaaa-mm-dd, "15 de janeiro de 2027", "Jan 15, 2027",
+  mês em português ou inglês ("janeiro/2027", "jan de 2027", "fev 2027", "July, 2026"), mm/aaaa
+  ("01/2027"), intervalo de meses ("jan/fev 2027") e semestre ("1º semestre de 2027"): o início
+  é o primeiro dia do período, o fim é o último. A data da IA vale se o mesmo valor está escrito
+  no texto, em qualquer desses formatos ("15/01/2027" se confirma com "Jan 15, 2027"). Se não está, vale a que o código achar. Se o documento tem
   página de imagem, vale a data lida pela IA, com alerta "vigência lida de imagem (dd/mm/aaaa):
   confira" (o mesmo para a validade). Sem nenhuma, a coluna Vigência fica em branco, a linha
   segue OK e o Resumo avisa "vigência não encontrada no PDF; coluna Vigência em branco".
@@ -149,7 +161,7 @@ marca a linha como CONFERIR e acrescenta um motivo legível.
 |---|---|
 | O `preco_texto` não aparece no texto daquela página | "preço não encontrado no texto da página N" |
 | O preço aparece, mas não ancorado no item (ver abaixo) | "preço não confirmado na mesma linha do item na página N" |
-| Separador decimal incompatível com o formato do documento | "separador decimal incompatível com o formato do documento" |
+| Separador decimal de outro formato, ou 3 casas depois dele ("3,370" num documento br) | "separador decimal ambíguo ou de outro formato: confira se é milhar ou centavo" |
 | Preço abaixo de 1/5 ou acima de 5× a mediana das variações do produto | "valor fora do padrão das outras variações do produto" |
 | Preço corrigido por errata | "preço corrigido por errata" |
 | Página marcada pela IA como fora de contexto, ou documento que pode não ser tabela | "página marcada como fora de contexto" / "o documento pode não ser uma tabela de preços de fornecedor" |
@@ -211,9 +223,10 @@ Mapa:
   concordancias: int, pendentes: {sha256: linhas}   # arquivos à espera de aprovação
 ```
 
-A vigência não faz parte do mapa: o código a procura no texto ("válida a partir de",
-"vigência", "validade" seguidos de uma data ou período, ou um mês ou semestre sozinho nas 8
-primeiras linhas da primeira página), qualquer que seja o caminho.
+A vigência não faz parte do mapa: o código a procura no texto ("a partir de", "vigência", "em
+vigor", "as of", "effective" seguidos de uma data ou período, ou um período sozinho nas 8
+primeiras linhas da primeira página; a validade depois de "válida até", "validade", "valid
+until"), qualquer que seja o caminho.
 
 **Dedução.** Para cada tabela que o `pdfplumber` encontrou (pelas linhas desenhadas e pelo
 alinhamento do texto), o código testa as primeiras linhas como cabeçalho:
@@ -273,7 +286,13 @@ planilha daquele processamento".
 **Camada 2: mesmo conteúdo.** Quando todas as páginas têm texto, calcula-se o hash do texto
 normalizado (minúsculas, sem acento, espaços colapsados). Hash já registrado: mesmo tratamento
 da camada 1, com o aviso "mesmo conteúdo de '<original>', processado em …; nada a aprovar". Pega o PDF reexportado ou reenviado sem mudança de conteúdo. PDF com página
-escaneada não tem esse hash e cai na camada 3.
+escaneada não tem esse hash e passa pela leitura.
+
+**Camada 2b: mesmos itens e preços.** Depois da leitura, calcula-se o hash do que foi extraído:
+fornecedor (pelo nome, porque o CNPJ só se confirma com texto), chave e preço de todas as
+linhas, sem a vigência. Hash já registrado: o arquivo vira repetido, com o mesmo aviso da
+camada 2, e o Resumo mostra o custo desta leitura, que descobriu a repetição. Pega a versão
+escaneada de um PDF já lido em texto e o mesmo conteúdo em outro layout.
 
 **Camada 3: mesmo item.** Cada linha tem uma chave:
 - `fornecedor + código do fornecedor + variação`, quando o código existe (um código pode ter
@@ -319,16 +338,18 @@ importação do Odoo, Shopify, Oracle e Omie). A planilha de um envio tem quatro
 
 **Preços:** as linhas lidas neste envio, prontas para importar.
 Colunas, nesta ordem: Nº (da linha dentro do arquivo) · Fornecedor · Código do fornecedor · Produto · Variação · Unidade ·
-Preço (R$) · Vigência · Status · Motivo · Observação · Arquivo · Página. Observação traz a
+Preço · Moeda · Vigência · Status · Prioridade · Motivo · Observação · Arquivo · Página.
+Prioridade só existe em CONFERIR: "baixa" quando o preço foi achado e só a posição na linha do
+item, ou a leitura de imagem, impediu confirmar; "alta" no resto, com destaque mais forte. Observação traz a
 condição escrita no documento ("De R$ 1.490,00", "sai de linha em 31/12/2026", "valor por m²").
 
 **Mudanças:** o que este envio muda na base. Uma linha por item novo, alterado, em conflito
 ou sumido: Classificação · Fornecedor · Código do fornecedor · Produto · Variação · Preço
-anterior · Preço novo · Variação (%) · Vigência anterior · Vigência nova. Os itens iguais não
+anterior · Preço novo · Moeda · Variação (%) · Vigência anterior · Vigência nova. Os itens iguais não
 entram nesta aba; aparecem só como contagem no Resumo.
 
 **Resumo:** uma linha por arquivo. Fornecedor · Arquivo · Páginas · Linhas · Para conferir ·
-Caminho · Estado do mapa · Novos · Iguais · Alterados · Conflitos · Sumidos · Duplicadas
+Para conferir (prioridade alta) · Caminho · Estado do mapa · Novos · Iguais · Alterados · Conflitos · Sumidos · Duplicadas
 descartadas · Tokens de entrada · Tokens de saída · Custo estimado (US$) · Alertas · Processado em · Conferência aprovada
 em.
 

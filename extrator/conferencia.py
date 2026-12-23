@@ -14,7 +14,8 @@ MOTIVO_CONFLITO_ARQUIVO = "conflito: mesmo item com dois preços neste arquivo"
 MOTIVO_INSTRUCAO = "página com texto suspeito de instrução"
 FOLGA_COLUNA = 2  # caracteres de folga para dois números estarem na mesma coluna
 MOTIVO_IMAGEM = "lido de imagem, sem texto para confirmar"
-MOTIVO_SEPARADOR = "separador decimal incompatível com o formato do documento"
+MOTIVO_POSICAO = "preço não confirmado na mesma linha do item"
+MOTIVO_SEPARADOR = "separador decimal ambíguo ou de outro formato: confira se é milhar ou centavo"
 MOTIVO_FORA_DO_PADRAO = "valor fora do padrão das outras variações do produto"
 
 _DATA_CNPJ = re.compile(r"\d{2}/\d{2}/\d{4}|\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}")
@@ -40,6 +41,15 @@ def tem_instrucao(texto_pagina: str) -> bool:
     normalizado = texto(texto_pagina)
     return (any(padrao in normalizado for padrao in PADROES_INSTRUCAO)
             or any(_PAPEL.match(texto(linha)) for linha in texto_pagina.splitlines()))
+
+
+def prioridade(linha: Linha) -> str | None:
+    """Para conferir: "baixa" quando o preço foi achado e só a posição ou a imagem impedem confirmar;
+    "alta" no resto. Linha OK não tem prioridade."""
+    if linha.status != "CONFERIR":
+        return None
+    fracos = all(m.startswith(MOTIVO_POSICAO) or m == MOTIVO_IMAGEM for m in linha.motivos)
+    return "baixa" if fracos else "alta"
 
 
 def deduplicar(linhas: list[Linha], forn_chave: str) -> tuple[list[Linha], int]:
@@ -287,7 +297,7 @@ def conferir(linhas: list[Linha], paginas: list[Pagina], formato: Formato, forn_
                 linha.marcar(f"preço não encontrado no texto da página {linha.pagina}")
             elif not _ancorada(linha, texto_linhas[linha.pagina], da_pagina, codigos, posicoes[linha.pagina],
                                rotulos[linha.pagina]):
-                linha.marcar(f"preço não confirmado na mesma linha do item na página {linha.pagina}")
+                linha.marcar(f"{MOTIVO_POSICAO} na página {linha.pagina}")
         if not texto(linha.produto):
             linha.marcar("produto não identificado")
         if len(precos[chave(forn_chave, linha.codigo, linha.produto, linha.variacao)]) > 1:

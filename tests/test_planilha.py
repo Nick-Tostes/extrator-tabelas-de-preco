@@ -42,7 +42,8 @@ def test_preco_e_numero_e_vigencia_e_data(tmp_path):
     ws = _abrir(tmp_path, [_resultado()])["Preços"]
     assert float(ws["G2"].value) == 189.9
     assert ws["G2"].number_format == FORMATO_PRECO
-    assert ws["H2"].value.date() == date(2026, 12, 1)
+    assert ws["H2"].value == "BRL"
+    assert ws["I2"].value.date() == date(2026, 12, 1)
 
 
 def test_texto_com_igual_nao_vira_formula(tmp_path):
@@ -65,15 +66,15 @@ def test_mudancas_sem_iguais(tmp_path):
 
 def test_resumo(tmp_path):
     linha = [c.value for c in _abrir(tmp_path, [_resultado()])["Resumo"][2]]
-    assert linha[3:5] == [2, 1]   # Linhas, Para conferir
-    assert linha[7:9] == [1, 1]   # Novos, Iguais
+    assert linha[3:6] == [2, 1, 1]   # Linhas, Para conferir, Para conferir (prioridade alta)
+    assert linha[8:10] == [1, 1]   # Novos, Iguais
 
 
 def test_recusado_aparece_no_resumo_e_planilha_vazia_nao_quebra(tmp_path):
     r = ResultadoArquivo(arquivo="x.pdf", sha256="s", caminho="recusado", recusa="não é um PDF",
                          processado_em=datetime(2026, 12, 22, 10, 0))
     wb = _abrir(tmp_path, [r])
-    assert "recusado: não é um PDF" in wb["Resumo"]["Q2"].value
+    assert "recusado: não é um PDF" in _linha_resumo(wb["Resumo"], 2)["Alertas"]
     assert wb["Preços"].max_row == 1
 
 
@@ -101,7 +102,8 @@ def _linha_resumo(ws, linha=3):
 
 
 def test_arquivo_repetido_nao_poe_linhas_e_zera_o_resumo(tmp_path):
-    repetido = _resultado().model_copy(update={"repetido": True, "arquivo": "b.pdf", "original": "a.pdf"})
+    repetido = _resultado().model_copy(update={"repetido": True, "arquivo": "b.pdf", "original": "a.pdf",
+                                               "tokens_entrada": 0, "tokens_saida": 0, "custo_usd": Decimal("0")})
     wb = _abrir(tmp_path, [_resultado(), repetido])
     assert wb["Preços"].max_row == 3  # cabeçalho + as 2 linhas do original
     resumo = _linha_resumo(wb["Resumo"])
@@ -143,13 +145,29 @@ def _revisar(tmp_path, edicoes):
 
 
 def test_ler_revisao_traz_as_linhas_ok_com_o_preco_da_pessoa(tmp_path):
-    caminho = _revisar(tmp_path, [(3, "Status", "OK"), (3, "Preço (R$)", 35)])
+    caminho = _revisar(tmp_path, [(3, "Status", "OK"), (3, "Preço", 35)])
     assert ler_revisao(caminho) == {"a.pdf": {1: Decimal("189.9"), 2: Decimal("35")}}
 
 
 def test_ler_revisao_ignora_preco_invalido_e_status_conferir(tmp_path):
-    caminho = _revisar(tmp_path, [(2, "Status", "CONFERIR"), (3, "Status", " ok "), (3, "Preço (R$)", "1.490,00")])
+    caminho = _revisar(tmp_path, [(2, "Status", "CONFERIR"), (3, "Status", " ok "), (3, "Preço", "1.490,00")])
     assert ler_revisao(caminho) == {"a.pdf": {2: Decimal("1490.00")}}
     for invalido in (0, "abc", None, -5):
-        caminho = _revisar(tmp_path, [(3, "Status", "OK"), (3, "Preço (R$)", invalido)])
+        caminho = _revisar(tmp_path, [(3, "Status", "OK"), (3, "Preço", invalido)])
         assert ler_revisao(caminho) == {"a.pdf": {1: Decimal("189.9")}}
+
+
+def test_repetido_mostra_o_custo_da_leitura_que_o_descobriu(tmp_path):
+    repetido = _resultado().model_copy(update={"repetido": True, "arquivo": "b.pdf", "original": "a.pdf"})
+    resumo = _linha_resumo(_abrir(tmp_path, [_resultado(), repetido])["Resumo"])
+    assert resumo["Linhas"] == 0 and float(resumo["Custo estimado (US$)"]) == 0.004
+
+
+def test_prioridade_e_moeda_nas_abas(tmp_path):
+    r = _resultado()
+    r.linhas.append(_linha("Lixa", "CONFERIR", ["preço não confirmado na mesma linha do item na página 1"]))
+    r.mudancas[0].moeda = "EUR"
+    wb = _abrir(tmp_path, [r])
+    precos = [dict(zip([c.value for c in wb["Preços"][1]], [c.value for c in linha])) for linha in wb["Preços"].iter_rows(min_row=2)]
+    assert [p["Prioridade"] for p in precos] == [None, "alta", "baixa"]
+    assert _linha_resumo(wb["Mudanças"], 2)["Moeda"] == "EUR"

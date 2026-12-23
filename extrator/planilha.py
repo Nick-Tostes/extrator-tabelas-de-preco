@@ -16,14 +16,16 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.table import Table, TableStyleInfo
 
 from extrator import VERSAO
+from extrator.conferencia import prioridade
 from extrator.modelos import Linha, Mudanca, ResultadoArquivo
 from extrator.normalizar import converter_preco
 
-COLUNAS_PRECOS = ["Nº", "Fornecedor", "Código do fornecedor", "Produto", "Variação", "Unidade", "Preço (R$)",
-                  "Vigência", "Status", "Motivo", "Observação", "Arquivo", "Página"]
+COLUNAS_PRECOS = ["Nº", "Fornecedor", "Código do fornecedor", "Produto", "Variação", "Unidade", "Preço", "Moeda",
+                  "Vigência", "Status", "Prioridade", "Motivo", "Observação", "Arquivo", "Página"]
 COLUNAS_MUDANCAS = ["Classificação", "Fornecedor", "Código do fornecedor", "Produto", "Variação",
-                    "Preço anterior (R$)", "Preço novo (R$)", "Variação (%)", "Vigência anterior", "Vigência nova"]
-COLUNAS_RESUMO = ["Fornecedor", "Arquivo", "Páginas", "Linhas", "Para conferir", "Caminho", "Estado do mapa",
+                    "Preço anterior", "Preço novo", "Moeda", "Variação (%)", "Vigência anterior", "Vigência nova"]
+COLUNAS_RESUMO = ["Fornecedor", "Arquivo", "Páginas", "Linhas", "Para conferir", "Para conferir (prioridade alta)",
+                  "Caminho", "Estado do mapa",
                   "Novos", "Iguais", "Alterados", "Conflitos", "Sumidos", "Duplicadas descartadas",
                   "Tokens de entrada", "Tokens de saída", "Custo estimado (US$)", "Alertas", "Processado em",
                   "Conferência aprovada em"]
@@ -34,6 +36,7 @@ FORMATO_DATAHORA = "DD/MM/YYYY HH:MM"
 FORMATO_PCT = "0.00"
 FORMATO_CUSTO = "0.0000"
 DESTAQUE = PatternFill(start_color="FFF4CC", end_color="FFF4CC", fill_type="solid")
+DESTAQUE_ALTA = PatternFill(start_color="F8CBAD", end_color="F8CBAD", fill_type="solid")
 
 LEGENDA = [
     ("Aba Preços", "Uma linha por produto e variação lidos neste envio."),
@@ -42,6 +45,11 @@ LEGENDA = [
     ("Status OK", "Todas as conferências automáticas passaram."),
     ("Status CONFERIR", "Alguma conferência falhou. O motivo está na coluna Motivo. "
      "Linhas para conferir não entram na base ao aprovar."),
+    ("Prioridade alta", "Conferir primeiro: o preço pode estar errado (não achado, ambíguo, em conflito, "
+     "documento inconsistente e afins). Destaque mais forte."),
+    ("Prioridade baixa", "O preço foi achado na página; só a posição dele na linha do item, ou a leitura de imagem, "
+     "não deu para confirmar."),
+    ("Moeda", "A moeda do documento (BRL, USD, EUR). A planilha não converte: o preço fica como está no PDF."),
     ("Aprovar uma linha", "Para aprovar uma linha em CONFERIR, corrija o preço se preciso, troque o Status para OK "
      "e rode aprovar com esta planilha."),
     ("Caminho mapa", "Lido por um mapa aprendido, sem IA e sem custo."),
@@ -91,11 +99,13 @@ def _precos(ws, linhas: list[Linha]) -> None:
     for l in linhas:
         numero[l.arquivo] += 1
         valores.append([numero[l.arquivo], l.fornecedor, l.codigo, l.produto, l.variacao, l.unidade, l.preco,
-                        l.vigencia, l.status, "; ".join(l.motivos) or None, l.observacao, l.arquivo, l.pagina])
-    _escrever(ws, "Precos", COLUNAS_PRECOS, valores, {7: FORMATO_PRECO, 8: FORMATO_DATA})
+                        l.moeda, l.vigencia, l.status, prioridade(l), "; ".join(l.motivos) or None, l.observacao,
+                        l.arquivo, l.pagina])
+    _escrever(ws, "Precos", COLUNAS_PRECOS, valores, {7: FORMATO_PRECO, 9: FORMATO_DATA})
     if linhas:
-        ws.conditional_formatting.add(f"A2:M{len(linhas) + 1}",
-                                      FormulaRule(formula=['$I2="CONFERIR"'], fill=DESTAQUE))
+        faixa = f"A2:{get_column_letter(len(COLUNAS_PRECOS))}{len(linhas) + 1}"
+        ws.conditional_formatting.add(faixa, FormulaRule(formula=['$K2="alta"'], fill=DESTAQUE_ALTA, stopIfTrue=True))
+        ws.conditional_formatting.add(faixa, FormulaRule(formula=['$J2="CONFERIR"'], fill=DESTAQUE))
 
 
 def _preco_revisado(valor) -> Decimal | None:
@@ -118,7 +128,7 @@ def ler_revisao(caminho: Path) -> dict[str, dict[int, Decimal]]:
     revisao: dict[str, dict[int, Decimal]] = {}
     for valores in linhas:
         status, numero, arquivo = (valores[colunas[c]] for c in ("Status", "Nº", "Arquivo"))
-        preco = _preco_revisado(valores[colunas["Preço (R$)"]])
+        preco = _preco_revisado(valores[colunas["Preço"]])
         if (isinstance(status, str) and status.strip().upper() == "OK" and isinstance(numero, int)
                 and isinstance(arquivo, str) and preco is not None):
             revisao.setdefault(arquivo, {})[numero] = preco
@@ -127,7 +137,7 @@ def ler_revisao(caminho: Path) -> dict[str, dict[int, Decimal]]:
 
 def _mudanca(m: Mudanca) -> list:
     pct = m.variacao_pct
-    return [m.classificacao, m.fornecedor, m.codigo, m.produto, m.variacao, m.preco_anterior, m.preco_novo,
+    return [m.classificacao, m.fornecedor, m.codigo, m.produto, m.variacao, m.preco_anterior, m.preco_novo, m.moeda,
             pct.quantize(Decimal("0.01")) if pct is not None else None, m.vigencia_anterior, m.vigencia_nova]
 
 
@@ -148,10 +158,11 @@ def _alertas(r: ResultadoArquivo) -> str | None:
 
 
 def _resumo(r: ResultadoArquivo) -> list:
-    if r.repetido:  # o resultado é o do processamento anterior: nada novo a contar aqui
-        return [r.fornecedor, r.arquivo, r.paginas, 0, 0, "repetido", None, 0, 0, 0, 0, 0, 0, 0, 0, Decimal("0"),
-                aviso_repetido(r), r.processado_em, r.aprovado_em]
-    return [r.fornecedor, r.arquivo, r.paginas, len(r.linhas), r.para_conferir, r.caminho, r.estado_mapa,
+    if r.repetido:  # as linhas são as do processamento anterior; o custo é o desta leitura, se houve
+        return [r.fornecedor, r.arquivo, r.paginas, 0, 0, 0, "repetido", None, 0, 0, 0, 0, 0, 0,
+                r.tokens_entrada, r.tokens_saida, r.custo_usd, aviso_repetido(r), r.processado_em, r.aprovado_em]
+    altas = sum(1 for linha in r.linhas if prioridade(linha) == "alta")
+    return [r.fornecedor, r.arquivo, r.paginas, len(r.linhas), r.para_conferir, altas, r.caminho, r.estado_mapa,
             r.contagem("novo"), r.contagem("igual"), r.contagem("alterado"), r.contagem("conflito"),
             r.contagem("sumiu"), r.descartadas, r.tokens_entrada, r.tokens_saida, r.custo_usd, _alertas(r),
             r.processado_em, r.aprovado_em]
@@ -177,9 +188,9 @@ def escrever_planilha(caminho: Path, resultados: list[ResultadoArquivo]) -> None
     _precos(ws, [linha for r in resultados if not r.repetido for linha in r.linhas])
     mudancas = [_mudanca(m) for r in resultados if not r.repetido for m in r.mudancas if m.classificacao != "igual"]
     _escrever(wb.create_sheet("Mudanças"), "Mudancas", COLUNAS_MUDANCAS, mudancas,
-              {6: FORMATO_PRECO, 7: FORMATO_PRECO, 8: FORMATO_PCT, 9: FORMATO_DATA, 10: FORMATO_DATA})
+              {6: FORMATO_PRECO, 7: FORMATO_PRECO, 9: FORMATO_PCT, 10: FORMATO_DATA, 11: FORMATO_DATA})
     _escrever(wb.create_sheet("Resumo"), "Resumo", COLUNAS_RESUMO, [_resumo(r) for r in resultados],
-              {16: FORMATO_CUSTO, 18: FORMATO_DATAHORA, 19: FORMATO_DATAHORA})
+              {17: FORMATO_CUSTO, 19: FORMATO_DATAHORA, 20: FORMATO_DATAHORA})
     _legenda(wb.create_sheet("Legenda"))
     wb.save(caminho)
 

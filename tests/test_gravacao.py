@@ -34,3 +34,11 @@ def test_sem_resposta_gravada_vira_pagina_falha(tmp_path):
     cliente = gravacao.ClienteGravado(tmp_path)
     r = ExtratorIA(cliente).extrair(PAGINAS[:1])
     assert r.paginas_falhas == [1] and cliente.faltando
+
+
+def test_grava_a_resposta_da_api_para_repetir_depois(tmp_path):
+    from falsos import ClienteFalso, Resposta
+    resposta = RespostaIA.model_validate({**gravacao._vazio(RespostaIA).model_dump(), "fornecedor": "F"})
+    ExtratorIA(gravacao.ClienteQueGrava(ClienteFalso([Resposta(resposta)]), tmp_path)).extrair(PAGINAS)
+    r = ExtratorIA(gravacao.ClienteGravado(tmp_path)).extrair(PAGINAS)
+    assert r.fornecedor == "F" and r.paginas_falhas == []
