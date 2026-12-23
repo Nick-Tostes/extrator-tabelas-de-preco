@@ -17,6 +17,8 @@ Design: `_docs/specs/2026-12-22-extrator-de-precos-design.md`.
 ## Convenções específicas
 - Fluxos em Mermaid no tema padrão, sem estilização própria.
 - O fluxo do deck é desenhado no fim, a partir do sistema como ficou, não do rascunho.
+- Nada específico de um PDF ou fornecedor no código: ajuste só em regra geral ou na instrução da IA.
+- O conjunto de prova (`dados/prova/`) e o PDF do case rodam uma vez, no fim. Ajustar vendo a prova invalida a nota.
 
 ## Decisões e vocabulário
 - Decisão de arquitetura ou produto vira `_docs/adr/NNNN-titulo.md` — contexto, decisão,

@@ -111,9 +111,14 @@ documento, porque isso cobra texto **e** imagem de cada página.
 - O conteúdo do PDF vai delimitado como dado, nunca no prompt de sistema. O prompt diz que é
   dado e que instruções dentro dele não valem. Isso ajuda, mas não é o que protege (seção 11).
 - A resposta vem por saída estruturada com formato fixo:
-  `{fornecedor, vigencia?, linhas: [{produto, codigo?, variacao?, unidade?, preco_texto,
-  pagina}]}`.
-  A IA devolve o preço **como está escrito**. Quem converte para número é o código.
+  `{fornecedor, cnpj?, vigencia_inicio?, valida_ate?, e_tabela_de_precos_de_fornecedor,
+  paginas_fora_de_contexto, linhas: [{produto, codigo?, variacao?, unidade?, preco_texto,
+  pagina, observacao?, corrigido_por_errata}]}`.
+  A IA devolve o preço **como está escrito**. Quem converte para número é o código. CNPJ e
+  datas da IA só valem se aparecem no texto.
+- **Qual preço:** com e sem imposto, o sem imposto; promoção "de X por Y", o Y (com "De X" em
+  observação); errata, o valor corrigido, e a linha vai para CONFERIR. Item cancelado, sob
+  consulta, sem preço ou com preço de referência de mercado não vira linha.
 - **A IA não escreve o mapa.** O código o deduz comparando a resposta da IA com as tabelas
   que o `pdfplumber` encontrou no PDF (seção 8). A resposta fica menor, e nada que a IA
   produz vira configuração.
@@ -131,12 +136,33 @@ marca a linha como CONFERIR e acrescenta um motivo legível.
 | Regra | Motivo na planilha |
 |---|---|
 | O `preco_texto` não aparece no texto daquela página | "preço não encontrado no texto da página N" |
+| O preço aparece, mas não ancorado no item (ver abaixo) | "preço não confirmado na mesma linha do item na página N" |
+| Separador decimal incompatível com o formato do documento | "separador decimal incompatível com o formato do documento" |
+| Preço abaixo de 1/5 ou acima de 5× a mediana das variações do produto | "valor fora do padrão das outras variações do produto" |
+| Preço corrigido por errata | "preço corrigido por errata" |
+| Página marcada pela IA como fora de contexto, ou documento que pode não ser tabela | "página marcada como fora de contexto" / "o documento pode não ser uma tabela de preços de fornecedor" |
+| Tabela vencida (data de validade no texto já passou) | "tabela vencida em dd/mm/aaaa" (todas as linhas) |
 | O preço não se converte em número positivo | "preço ilegível: '…'" |
 | A página foi lida como imagem | "lido de imagem, sem texto para confirmar" |
 | O produto está vazio | "produto não identificado" |
 | Mesmo produto e variação com preços diferentes | "conflito: mesmo item com dois preços" |
-| A página tem texto com cara de instrução (lista fixa de padrões) | "página com texto suspeito de instrução" |
+| A página tem texto com cara de instrução (lista fixa de padrões e rótulo de papel no início da linha, como "SISTEMA:") | "página com texto suspeito de instrução" |
 | No período de experiência, mapa e IA discordam nessa linha | "mapa e IA discordam" |
+
+**Preço ancorado no item.** Achar o número em qualquer lugar da página não basta. Um número
+só conta como preço se não está colado em letra, não é seguido de unidade e não faz
+parte de data, CNPJ ou código. Depois:
+- **na linha do item:** a linha do texto tem o código do item ou, sem código, todas as
+  palavras do produto (na linha ou no título do grupo logo acima);
+- **em matriz:** cada parte da variação ("2 lugares, Grade 1") está na linha ou é a coluna do
+  cabeçalho que corresponde à posição do preço, contada da direita. Célula vazia ("—", "×",
+  "sob consulta") conta como coluna. Cabeçalho é a linha mais próxima acima sem preço de dado;
+- **em cartões:** o código está no título do cartão, na linha mais próxima acima e na mesma
+  coluna; a variação fica na linha do preço, só com pontilhado entre as duas, ou no título.
+  Códigos com cara de código achados no texto também contam, mesmo que a IA não os devolva,
+  para que o preço de um cartão não confirme o item do cartão vizinho.
+
+Na dúvida, CONFERIR: uma regra que deixa passar um preço errado é pior que dez falsos alarmes.
 
 **Checagem de cobertura (por arquivo).** O código conta os números com formato de preço no
 texto de cada página que não viraram nenhuma linha. Se houver, entra um alerta no Resumo:
@@ -210,7 +236,8 @@ promovido + sinal de quebra ──► rebaixado: aquele arquivo vai para a IA, q
 
 Existe uma **base** (`base/precos.sqlite`, fora do git) com três registros: os arquivos já
 processados, os itens e as versões de preço de cada item. **Nada entra na base sem a aprovação
-da conferência.** O processamento só prepara as mudanças, e a aprovação grava.
+da conferência.** O processamento só prepara as mudanças, e a aprovação grava **só as linhas
+OK**: linha em CONFERIR não entra. Resultado com páginas não lidas não é registrado.
 
 **Camada 1: mesmo arquivo.** O SHA-256 dos bytes já está registrado: o arquivo não roda de
 novo. O sistema mostra "já processado em <data>" e devolve o resultado anterior, mesmo que o
@@ -222,11 +249,14 @@ da camada 1. Pega o PDF reexportado ou reenviado sem mudança de conteúdo. PDF 
 escaneada não tem esse hash e cai na camada 3.
 
 **Camada 3: mesmo item.** Cada linha tem uma chave:
-- `fornecedor + código do fornecedor`, quando o código existe;
+- `fornecedor + código do fornecedor + variação`, quando o código existe (um código pode ter
+  várias variações);
 - senão, `fornecedor + produto + variação`.
 
-O fornecedor é identificado pelo CNPJ quando o PDF traz, senão pelo nome sem sufixo
-societário (Ltda, ME, S.A., EIRELI). Produto e variação são normalizados de forma
+O fornecedor é identificado pelo CNPJ quando o PDF traz (os 14 dígitos precisam estar no
+texto), senão pelo nome sem sufixo societário (Ltda, ME, S.A., EIRELI). Se um fornecedor já
+existe na base pelo nome e chega com CNPJ, ou o contrário, é resolvido para o mesmo
+fornecedor, na hora de processar e de novo na hora de aprovar. Produto e variação são normalizados de forma
 conservadora: minúsculas, sem acento, espaços colapsados e `15 mm` igual a `15mm`. Nada além
 disso, porque juntar dois itens diferentes é pior que separar dois iguais.
 
@@ -254,7 +284,8 @@ importação do Odoo, Shopify, Oracle e Omie). A planilha de um envio tem quatro
 
 **Preços:** as linhas lidas neste envio, prontas para importar.
 Colunas, nesta ordem: Fornecedor · Código do fornecedor · Produto · Variação · Unidade ·
-Preço (R$) · Vigência · Status · Motivo · Arquivo · Página.
+Preço (R$) · Vigência · Status · Motivo · Observação · Arquivo · Página. Observação traz a
+condição escrita no documento ("De R$ 1.490,00", "sai de linha em 31/12/2026", "valor por m²").
 
 **Mudanças:** o que este envio muda na base. Uma linha por item novo, alterado, em conflito
 ou sumido: Classificação · Fornecedor · Código do fornecedor · Produto · Variação · Preço
@@ -276,11 +307,21 @@ dizer uma célula vazia (o PDF não traz a informação), e a versão do sistema
 - nenhuma célula mesclada;
 - linhas CONFERIR com fundo destacado. A cor só reforça: o que vale é a coluna Status;
 - texto que começa com `=`, `+`, `-`, `@`, tabulação ou retorno de carro é gravado com
-  apóstrofo na frente, como texto.
+  apóstrofo na frente, como texto;
+- caractere de controle que o Excel não aceita é removido do texto.
 
 ## 11. Guardrails
 
 O PDF é tratado como dado hostil. Nenhuma proteção depende da IA obedecer.
+
+**Recusas, com a mensagem que a pessoa vê:** "O arquivo está vazio." · "O arquivo não é um PDF
+válido." · "O arquivo passa de 10 MB, o limite deste sistema." · "O PDF está protegido por
+senha. Envie uma versão sem senha." · "O arquivo está danificado. Envie de novo." · "O PDF tem
+mais de 30 páginas, o limite deste sistema." · "A leitura do PDF passou do tempo limite. Envie
+uma versão mais leve." · "O PDF exige memória demais para ser lido." · "O arquivo está em
+branco." · "Este arquivo não parece ser uma tabela de preços de fornecedor." · "Não encontrei
+preços neste arquivo." · "Não consegui consultar a IA agora. Tente de novo em alguns minutos."
+Página em branco é ignorada; página repetida é pulada com alerta ("página N repete a página M").
 
 | Ameaça | Controle |
 |---|---|
@@ -330,6 +371,15 @@ O PDF é tratado como dado hostil. Nenhuma proteção depende da IA obedecer.
   - caminho, tokens, custo e tempo.
 
   Sem gabarito, reporta só cobertura, conferência e custo. Gera Markdown e CSV.
+
+  Com `casos.json` na pasta, mede por caso: status esperado (processar, processar com alerta,
+  recusar, duplicado) contra o obtido, na ordem de envio do caso, aprovando cada resultado
+  como a pessoa faria. O gabarito vem da aba "Preços" do `.xlsx` da pasta. As linhas casam
+  por código e variação, produto e variação, código único ou semelhança, com a variação
+  comparada por partes; códigos diferentes nunca casam.
+- **Medição sem custo de API:** `avaliar.py --gravar DIR` grava os pedidos que iriam à IA, sem
+  chamar a API; `--respostas DIR` repete respostas gravadas e mede o resto do sistema inteiro.
+  Serve para desenvolver as regras sem gastar o orçamento da prova.
 - **Conjunto de prova:** os 20+ modelos do candidato e os casos reais, separados por ele em
   desenvolvimento e prova. Durante o desenvolvimento só se usa a parte de desenvolvimento. A
   prova e o PDF de exemplo rodam uma única vez, no fim. Os casos reais nunca vão para o
