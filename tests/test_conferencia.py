@@ -72,8 +72,36 @@ def test_deduplicar():
     assert len(saida) == 2 and descartadas == 1
 
 
+COLUNA = Pagina(numero=1, texto="Painel MDF 15 mm    R$ 189,90\nCola PVA            R$ 32,00")
+
+
 def test_cobertura_acha_preco_que_nao_virou_linha():
-    assert cobertura([_linha()], [PAG], "br") == ["página 1: 1 valor(es) com formato de preço não viraram linha"]
+    assert cobertura([_linha()], [COLUNA], "br") == ["página 1: 1 valor(es) com formato de preço não viraram linha"]
+
+
+def test_cobertura_ignora_numero_fora_da_coluna_de_preco():
+    pagina = Pagina(numero=1, texto=(
+        "Cód  Produto        NCM         Peso    Qtd   Unitário    Total\n"
+        "A1   Painel MDF     4411.14.00  12,50   2,00  R$ 189,90   R$ 379,80\n"
+        "A2   Cola PVA       3506.10.90   1,25   3,00  R$  32,00   R$  96,00"))
+    linhas = [_linha(codigo="A1"), _linha(produto="Cola PVA", preco="32.00", preco_texto="R$ 32,00", codigo="A2")]
+    assert cobertura(linhas, [pagina], "br") == []
+
+
+def test_cobertura_acha_celula_esquecida_da_matriz():
+    pagina = Pagina(numero=1, texto=(
+        "Modelo     Grade 1     Grade 2     Grade 3\n"
+        "Poltrona   1.200,00    1.350,00    1.500,00\n"
+        "Sofá       2.200,00    2.350,00    2.500,00"))
+    linhas = [_linha(produto=p, variacao=f"Grade {g}", preco=v, preco_texto=v)
+              for p, g, v in (("Poltrona", 1, "1200.00"), ("Poltrona", 2, "1350.00"), ("Sofá", 1, "2200.00"),
+                              ("Sofá", 2, "2350.00"), ("Sofá", 3, "2500.00"))]
+    assert cobertura(linhas, [pagina], "br") == ["página 1: 1 valor(es) com formato de preço não viraram linha"]
+
+
+def test_cobertura_ignora_zero():
+    pagina = Pagina(numero=1, texto="Painel MDF 15 mm    R$ 189,90\nCola PVA            R$ 0,00")
+    assert cobertura([_linha()], [pagina], "br") == []
 
 
 def test_cobertura_ignora_numero_que_faz_parte_da_variacao():

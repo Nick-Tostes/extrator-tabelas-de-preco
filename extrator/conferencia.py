@@ -7,11 +7,12 @@ from decimal import Decimal
 from statistics import median
 
 from extrator.modelos import Linha, Pagina
-from extrator.normalizar import (_TOKEN, Formato, chave, converter_preco, numeros, parece_preco,
+from extrator.normalizar import (_TOKEN, Formato, chave, converter_preco, parece_preco,
                                  separador_suspeito, texto)
 
 MOTIVO_CONFLITO_ARQUIVO = "conflito: mesmo item com dois preços neste arquivo"
 MOTIVO_INSTRUCAO = "página com texto suspeito de instrução"
+FOLGA_COLUNA = 2  # caracteres de folga para dois números estarem na mesma coluna
 MOTIVO_IMAGEM = "lido de imagem, sem texto para confirmar"
 MOTIVO_SEPARADOR = "separador decimal incompatível com o formato do documento"
 MOTIVO_FORA_DO_PADRAO = "valor fora do padrão das outras variações do produto"
@@ -269,8 +270,14 @@ def cobertura(linhas: list[Linha], paginas: list[Pagina], formato: Formato) -> l
             texto(" ".join(filter(None, (linha.produto, linha.variacao, linha.codigo, linha.unidade))))
             for linha in da_pagina
         )
-        soltos = [t for t, v in numeros(p.texto, formato)
-                  if parece_preco(t, formato) and v not in capturados and texto(t) not in descritivo]
+        candidatos = [(m.span(), m.group(0), converter_preco(m.group(0), formato))
+                      for t in p.texto.splitlines() for m in _TOKEN.finditer(t)
+                      if parece_preco(m.group(0), formato)]
+        # Só conta o que está na coluna de um preço capturado: peso, NCM e totais ficam de fora.
+        colunas = [(i - FOLGA_COLUNA, f + FOLGA_COLUNA) for (i, f), _, v in candidatos if v in capturados]
+        soltos = [t for (i, f), t, v in candidatos
+                  if v is not None and v not in capturados and texto(t) not in descritivo
+                  and (not colunas or any(i < b and a < f for a, b in colunas))]
         if soltos:
             alertas.append(f"página {p.numero}: {len(soltos)} valor(es) com formato de preço não viraram linha")
     return alertas

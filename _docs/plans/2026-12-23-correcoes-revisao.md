@@ -71,11 +71,13 @@ tamanho e páginas e provar o mapa com uma demonstração.
 
 **Arquivos:** `extrator/conferencia.py`, `tests/test_conferencia.py`
 
-- [ ] Um número com cara de preço que não virou linha só conta se está na **coluna de algum
+- [x] Um número com cara de preço que não virou linha só conta se está na **coluna de algum
   preço capturado** da página (sobreposição horizontal na linha do texto, com folga de 2
   caracteres). Peso, quantidade e totais de uma listagem de ERP deixam de contar; a célula
   esquecida de uma matriz continua contando.
-- [ ] Zero nunca conta.
+- [x] Zero nunca conta.
+- Limite assumido: coluna inteira esquecida pela IA não conta (não há preço capturado nela).
+  Página sem nenhuma linha capturada continua contando todo número com cara de preço.
 
 ### Tarefa 4: Arquivo repetido sem confusão
 
