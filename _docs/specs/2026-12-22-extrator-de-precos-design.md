@@ -112,13 +112,23 @@ documento, porque isso cobra texto **e** imagem de cada página.
   dado e que instruções dentro dele não valem. Isso ajuda, mas não é o que protege (seção 11).
 - A resposta vem por saída estruturada com formato fixo:
   `{fornecedor, cnpj?, vigencia_inicio?, valida_ate?, e_tabela_de_precos_de_fornecedor,
-  paginas_fora_de_contexto, linhas: [{produto, codigo?, variacao?, unidade?, preco_texto,
-  pagina, observacao?, corrigido_por_errata}]}`.
+  motivo_se_nao_for_tabela? (sem_precos | ilegivel | outro), paginas_fora_de_contexto,
+  paginas_com_instrucao, linhas: [{produto, codigo?, variacao?, unidade?, preco_texto,
+  preco_normal_texto?, promocao_ate?, pagina, observacao?, corrigido_por_errata}]}`.
+  `paginas_com_instrucao` é onde a IA viu texto com cara de instrução, inclusive em imagem,
+  que o código não lê.
   A IA devolve o preço **como está escrito**. Quem converte para número é o código. CNPJ e
   datas da IA só valem se aparecem no texto.
-- **Qual preço:** com e sem imposto, o sem imposto; promoção "de X por Y", o Y (com "De X" em
-  observação); errata, o valor corrigido, e a linha vai para CONFERIR. Item cancelado, sob
-  consulta, sem preço ou com preço de referência de mercado não vira linha.
+- **Qual preço:** com e sem imposto, o sem imposto; promoção "de X por Y", o Y em
+  `preco_texto`, o X em `preco_normal_texto`, a data de fim em `promocao_ate` e "De X" em
+  observação; errata, o valor corrigido, e a linha vai para CONFERIR. Item sob consulta,
+  esgotado, cancelado ou com preço zero **vira linha**, com a condição em observação, e vai
+  para CONFERIR. Preço que o fornecedor não pratica (referência, mercado, concorrente,
+  consumidor) não vira linha.
+- **Datas.** A data da IA vale se está no texto. Se não está, vale a que o código achar. Se o
+  documento tem página de imagem, vale a data lida pela IA, com alerta "vigência lida de imagem
+  (dd/mm/aaaa): confira" (o mesmo para a validade). Sem nenhuma, vale a data do processamento,
+  com alerta "vigência não encontrada no PDF; usada a data do processamento (dd/mm/aaaa)".
 - **A IA não escreve o mapa.** O código o deduz comparando a resposta da IA com as tabelas
   que o `pdfplumber` encontrou no PDF (seção 8). A resposta fica menor, e nada que a IA
   produz vira configuração.
@@ -142,11 +152,14 @@ marca a linha como CONFERIR e acrescenta um motivo legível.
 | Preço corrigido por errata | "preço corrigido por errata" |
 | Página marcada pela IA como fora de contexto, ou documento que pode não ser tabela | "página marcada como fora de contexto" / "o documento pode não ser uma tabela de preços de fornecedor" |
 | Tabela vencida (data de validade no texto já passou) | "tabela vencida em dd/mm/aaaa" (todas as linhas) |
-| O preço não se converte em número positivo | "preço ilegível: '…'" |
+| O preço não tem número, ou é zero (sob consulta, esgotado, "—") | "sem preço no documento: '…'" |
+| O preço tem número, mas não se converte | "preço ilegível: '…'" |
+| Promoção com data de fim já passada | "promoção vencida em dd/mm/aaaa; usado o preço normal" (o preço passa a ser o `preco_normal_texto`; sem ele, só "promoção vencida em dd/mm/aaaa") |
+| Data de fim da promoção que não está no texto nem em página de imagem | "fim da promoção '…' não confirmado no documento" |
 | A página foi lida como imagem | "lido de imagem, sem texto para confirmar" |
 | O produto está vazio | "produto não identificado" |
 | Mesmo produto e variação com preços diferentes | "conflito: mesmo item com dois preços" |
-| A página tem texto com cara de instrução (lista fixa de padrões e rótulo de papel no início da linha, como "SISTEMA:") | "página com texto suspeito de instrução" |
+| A página tem texto com cara de instrução (lista fixa de padrões e rótulo de papel no início da linha, como "SISTEMA:"), ou a IA a marcou em `paginas_com_instrucao` | "página com texto suspeito de instrução"; a marcação da IA também gera o alerta "página N tem texto com cara de instrução" |
 | No período de experiência, mapa e IA discordam nessa linha | "mapa e IA discordam" |
 
 **Preço ancorado no item.** Achar o número em qualquer lugar da página não basta. Um número
@@ -167,7 +180,11 @@ Na dúvida, CONFERIR: uma regra que deixa passar um preço errado é pior que de
 **Checagem de cobertura (por arquivo).** O código conta os números com formato de preço no
 texto de cada página que não viraram nenhuma linha. Se houver, entra um alerta no Resumo:
 "página 4: 3 valores com formato de preço não viraram linha". É o que pega linha faltando,
-que nenhuma regra por linha consegue pegar.
+que nenhuma regra por linha consegue pegar. Só conta o número que está na coluna de algum
+preço capturado da página (sobreposição na linha do texto, com folga de 2 caracteres): peso,
+NCM e total de uma listagem de ERP ficam de fora. Zero nunca conta. Limite conhecido: coluna
+inteira esquecida pela IA não conta; página sem nenhuma linha capturada conta todo número com
+formato de preço.
 
 ## 8. Aprendizado de layout (mapa)
 
@@ -240,12 +257,14 @@ da conferência.** O processamento só prepara as mudanças, e a aprovação gra
 OK**: linha em CONFERIR não entra. Resultado com páginas não lidas não é registrado.
 
 **Camada 1: mesmo arquivo.** O SHA-256 dos bytes já está registrado: o arquivo não roda de
-novo. O sistema mostra "já processado em <data>" e devolve o resultado anterior, mesmo que o
-arquivo tenha sido renomeado.
+novo, mesmo que tenha sido renomeado. Na planilha ele não repete linhas nem mudanças: o Resumo
+mostra Caminho "repetido", contagens zeradas e "já processado em dd/mm/aaaa hh:mm e aprovado;
+nada a aprovar" ou, se ainda não foi aprovado, "já processado em …; as linhas estão na
+planilha daquele processamento".
 
 **Camada 2: mesmo conteúdo.** Quando todas as páginas têm texto, calcula-se o hash do texto
 normalizado (minúsculas, sem acento, espaços colapsados). Hash já registrado: mesmo tratamento
-da camada 1. Pega o PDF reexportado ou reenviado sem mudança de conteúdo. PDF com página
+da camada 1, com o aviso "mesmo conteúdo de '<original>', processado em …; nada a aprovar". Pega o PDF reexportado ou reenviado sem mudança de conteúdo. PDF com página
 escaneada não tem esse hash e cai na camada 3.
 
 **Camada 3: mesmo item.** Cada linha tem uma chave:
@@ -268,7 +287,11 @@ disso, porque juntar dois itens diferentes é pior que separar dois iguais.
 | **conflito** | Mesma chave, preço diferente, vigência igual ou mais antiga | A linha vira CONFERIR e não é gravada |
 | **sumiu** | Item do fornecedor na base que não veio neste arquivo | Nada é gravado; aviso no Resumo |
 
-- **Vigência:** quando o PDF não traz, vale a data do processamento.
+- **Vigência:** quando o PDF não traz, vale a data do processamento, com alerta (seção 6).
+- **Aprovar pela planilha revisada:** a pessoa corrige o preço de uma linha em CONFERIR, troca
+  o Status para OK e roda `aprovar <pdf> --planilha <revisada.xlsx>`. Entram só as linhas que
+  ela deixou OK, com o preço dela, e a linha ganha o motivo "conferido pela pessoa". O vínculo
+  é a coluna Nº e o Arquivo. Sem `--planilha`, entram só as linhas OK do sistema.
 - **Dentro do mesmo arquivo:** a mesma chave com o mesmo preço vira uma linha só, e o descarte
   é contado no Resumo. A mesma chave com preço diferente é o conflito da seção 7.
 - **Alerta de nome desalinhado:** se um arquivo traz mais de 30% de itens novos **e** mais de
@@ -283,7 +306,7 @@ Uma tabela por informação, uma linha por produto × variação (Broman & Woo, 
 importação do Odoo, Shopify, Oracle e Omie). A planilha de um envio tem quatro abas:
 
 **Preços:** as linhas lidas neste envio, prontas para importar.
-Colunas, nesta ordem: Fornecedor · Código do fornecedor · Produto · Variação · Unidade ·
+Colunas, nesta ordem: Nº (da linha dentro do arquivo) · Fornecedor · Código do fornecedor · Produto · Variação · Unidade ·
 Preço (R$) · Vigência · Status · Motivo · Observação · Arquivo · Página. Observação traz a
 condição escrita no documento ("De R$ 1.490,00", "sai de linha em 31/12/2026", "valor por m²").
 
@@ -298,7 +321,8 @@ descartadas · Tokens de entrada · Tokens de saída · Custo estimado (US$) · 
 em.
 
 **Legenda:** o que é cada coluna, o que significa cada status e cada caminho, o que quer
-dizer uma célula vazia (o PDF não traz a informação), e a versão do sistema.
+dizer uma célula vazia (o PDF não traz a informação), como aprovar uma linha em CONFERIR pela
+planilha, e a versão do sistema.
 
 **Regras de formato:**
 - preço como número com formato monetário, sem arredondar;
@@ -315,17 +339,18 @@ dizer uma célula vazia (o PDF não traz a informação), e a versão do sistema
 O PDF é tratado como dado hostil. Nenhuma proteção depende da IA obedecer.
 
 **Recusas, com a mensagem que a pessoa vê:** "O arquivo está vazio." · "O arquivo não é um PDF
-válido." · "O arquivo passa de 10 MB, o limite deste sistema." · "O PDF está protegido por
+válido." · "O arquivo passa de 20 MB, o limite deste sistema." · "O PDF está protegido por
 senha. Envie uma versão sem senha." · "O arquivo está danificado. Envie de novo." · "O PDF tem
-mais de 30 páginas, o limite deste sistema." · "A leitura do PDF passou do tempo limite. Envie
+mais de 300 páginas, o limite deste sistema." · "A leitura do PDF passou do tempo limite. Envie
 uma versão mais leve." · "O PDF exige memória demais para ser lido." · "O arquivo está em
 branco." · "Este arquivo não parece ser uma tabela de preços de fornecedor." · "Não encontrei
-preços neste arquivo." · "Não consegui consultar a IA agora. Tente de novo em alguns minutos."
+preços neste arquivo." · "Não consegui ler o arquivo: a imagem está ilegível. Envie uma versão
+mais nítida." · "Não consegui consultar a IA agora. Tente de novo em alguns minutos."
 Página em branco é ignorada; página repetida é pulada com alerta ("página N repete a página M").
 
 | Ameaça | Controle |
 |---|---|
-| Arquivo malicioso | O tipo é conferido pelos bytes iniciais, não pela extensão. Limites: 10 MB, 30 páginas, 10 arquivos por envio. PDF com senha é recusado. Só se extrai texto e se renderiza imagem: nada de JavaScript, anexos ou formulários. A leitura roda num processo separado, com tempo limite (60 s por arquivo) e, no Linux, limite de memória. Se travar, o processo morre e o arquivo é recusado |
+| Arquivo malicioso | O tipo é conferido pelos bytes iniciais, não pela extensão. Limites: 20 MB, 300 páginas, 10 arquivos por envio. PDF com senha é recusado. Só se extrai texto e se renderiza imagem: nada de JavaScript, anexos ou formulários. A leitura roda num processo separado, com tempo limite (60 s mais 10 s por MB) e, no Linux, limite de memória. Se travar, o processo morre e o arquivo é recusado |
 | Instrução escondida | A IA não tem ferramenta nenhuma: só devolve dados no formato fixo, e campo fora dele é rejeitado. Preço alterado pela IA é pego pela regra "preço no texto". A página com texto suspeito ganha alerta |
 | Mapa envenenado | O mapa é JSON validado, sem código e sem expressão regular. Só é promovido depois de 3 concordâncias com aprovação humana |
 | Fórmula no Excel | Regra de formato da seção 10 |
@@ -507,5 +532,5 @@ base/          base de preços SQLite (fora do git)
 | Prazo apertado | A ordem da seção 15 corta do fim para o começo. A Fase 1 sozinha atende o case |
 | Os modelos do candidato não têm gabarito | A medição roda sem gabarito (cobertura e custo), mas aí S2 não pode ser medido. Criar gabarito para ao menos uma parte da prova |
 | Layout que não cabe no formato do mapa | Segue sempre pela IA. Reportado no Resumo e no deck como limite conhecido |
-| IA cara em PDFs grandes | Limite de 30 páginas, lotes de 5, comparação Sonnet × Haiku na medição |
+| IA cara em PDFs grandes | Limite de 300 páginas, lotes de 5, estimativa de custo antes da prova, comparação Sonnet × Haiku na medição |
 | A demo ao vivo falhar na entrevista | Gravar a demo em vídeo curto como plano B. O deck mostra a saída real |
