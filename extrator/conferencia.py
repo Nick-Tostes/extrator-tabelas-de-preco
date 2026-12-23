@@ -15,6 +15,7 @@ MOTIVO_INSTRUCAO = "página com texto suspeito de instrução"
 FOLGA_COLUNA = 2  # caracteres de folga para dois números estarem na mesma coluna
 MOTIVO_IMAGEM = "lido de imagem, sem texto para confirmar"
 MOTIVO_POSICAO = "preço não confirmado na mesma linha do item"
+MOTIVO_SEM_PRECO = "sem preço no documento"
 MOTIVO_SEPARADOR = "separador decimal ambíguo ou de outro formato: confira se é milhar ou centavo"
 MOTIVO_FORA_DO_PADRAO = "valor fora do padrão das outras variações do produto"
 
@@ -44,11 +45,11 @@ def tem_instrucao(texto_pagina: str) -> bool:
 
 
 def prioridade(linha: Linha) -> str | None:
-    """Para conferir: "baixa" quando o preço foi achado e só a posição ou a imagem impedem confirmar;
-    "alta" no resto. Linha OK não tem prioridade."""
+    """Para conferir: "baixa" quando o preço foi achado e só a posição ou a imagem impedem confirmar, ou
+    quando o documento não traz preço para o item (célula vazia, sob consulta); "alta" no resto."""
     if linha.status != "CONFERIR":
         return None
-    fracos = all(m.startswith(MOTIVO_POSICAO) or m == MOTIVO_IMAGEM for m in linha.motivos)
+    fracos = all(m.startswith((MOTIVO_POSICAO, MOTIVO_SEM_PRECO)) or m == MOTIVO_IMAGEM for m in linha.motivos)
     return "baixa" if fracos else "alta"
 
 
@@ -282,7 +283,7 @@ def conferir(linhas: list[Linha], paginas: list[Pagina], formato: Formato, forn_
     for linha in linhas:
         pagina = por_numero.get(linha.pagina)
         if linha.preco is None and not re.search(r"[1-9]", linha.preco_texto or ""):
-            linha.marcar(f"sem preço no documento: '{linha.preco_texto}'")
+            linha.marcar(f"{MOTIVO_SEM_PRECO}: '{linha.preco_texto}'")
         elif linha.preco is None:
             linha.marcar(f"preço ilegível: '{linha.preco_texto}'")
         elif separador_suspeito(linha.preco_texto, formato):

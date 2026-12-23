@@ -404,6 +404,7 @@ def test_prioridade_baixa_so_com_motivo_de_posicao_ou_imagem():
     fraca = _linha()
     fraca.marcar(f"{MOTIVO_POSICAO} na página 1")
     fraca.marcar(MOTIVO_IMAGEM)
+    fraca.marcar("sem preço no documento: 'sob consulta'")
     assert prioridade(fraca) == "baixa"
     fraca.marcar("separador decimal ambíguo ou de outro formato: confira se é milhar ou centavo")
     assert prioridade(fraca) == "alta"

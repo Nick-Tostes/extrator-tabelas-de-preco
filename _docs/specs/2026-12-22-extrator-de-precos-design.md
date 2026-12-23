@@ -340,7 +340,8 @@ importação do Odoo, Shopify, Oracle e Omie). A planilha de um envio tem quatro
 Colunas, nesta ordem: Nº (da linha dentro do arquivo) · Fornecedor · Código do fornecedor · Produto · Variação · Unidade ·
 Preço · Moeda · Vigência · Status · Prioridade · Motivo · Observação · Arquivo · Página.
 Prioridade só existe em CONFERIR: "baixa" quando o preço foi achado e só a posição na linha do
-item, ou a leitura de imagem, impediu confirmar; "alta" no resto, com destaque mais forte. Observação traz a
+item, ou a leitura de imagem, impediu confirmar, ou quando o documento não traz preço para o item
+(célula vazia, sob consulta); "alta" no resto, com destaque mais forte. Observação traz a
 condição escrita no documento ("De R$ 1.490,00", "sai de linha em 31/12/2026", "valor por m²").
 
 **Mudanças:** o que este envio muda na base. Uma linha por item novo, alterado, em conflito

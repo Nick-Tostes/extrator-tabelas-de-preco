@@ -47,8 +47,8 @@ LEGENDA = [
      "Linhas para conferir não entram na base ao aprovar."),
     ("Prioridade alta", "Conferir primeiro: o preço pode estar errado (não achado, ambíguo, em conflito, "
      "documento inconsistente e afins). Destaque mais forte."),
-    ("Prioridade baixa", "O preço foi achado na página; só a posição dele na linha do item, ou a leitura de imagem, "
-     "não deu para confirmar."),
+    ("Prioridade baixa", "O preço foi achado na página e só a posição dele na linha do item, ou a leitura de imagem, "
+     "não deu para confirmar; ou o documento não traz preço para o item (célula vazia, sob consulta)."),
     ("Moeda", "A moeda do documento (BRL, USD, EUR). A planilha não converte: o preço fica como está no PDF."),
     ("Aprovar uma linha", "Para aprovar uma linha em CONFERIR, corrija o preço se preciso, troque o Status para OK "
      "e rode aprovar com esta planilha."),
