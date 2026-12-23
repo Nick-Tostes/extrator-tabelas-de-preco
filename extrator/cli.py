@@ -10,7 +10,7 @@ from extrator import config
 from extrator.aprendizado import MapaStore
 from extrator.base import Base
 from extrator.modelos import ResultadoArquivo
-from extrator.planilha import escrever_base, escrever_planilha
+from extrator.planilha import aviso_repetido, escrever_base, escrever_planilha
 from extrator.processar import Contexto, aprovar, processar_arquivo
 
 
@@ -29,8 +29,9 @@ def resumo(r: ResultadoArquivo) -> str:
     if r.caminho == "recusado":
         return f"{r.arquivo}: recusado ({r.recusa})"
     custo = f"US$ {r.custo_usd:.4f}" if r.custo_usd is not None else "custo não estimado"
-    antes = "já processado antes; " if r.repetido else ""
-    return (f"{r.arquivo}: {antes}{len(r.linhas)} linhas, {r.para_conferir} para conferir, "
+    if r.repetido:
+        return f"{r.arquivo}: {aviso_repetido(r)}"
+    return (f"{r.arquivo}: {len(r.linhas)} linhas, {r.para_conferir} para conferir, "
             f"caminho {r.caminho}, {custo}, mapa {r.estado_mapa or '-'}")
 
 

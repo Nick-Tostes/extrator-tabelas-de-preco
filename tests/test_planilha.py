@@ -94,3 +94,26 @@ def test_arquivo_repetido_nao_repete_as_mudancas(tmp_path):
     repetido = _resultado().model_copy(update={"repetido": True})
     ws = _abrir(tmp_path, [_resultado(), repetido])["Mudanças"]
     assert ws.max_row == 2
+
+
+def _linha_resumo(ws, linha=3):
+    return dict(zip([c.value for c in ws[1]], [c.value for c in ws[linha]]))
+
+
+def test_arquivo_repetido_nao_poe_linhas_e_zera_o_resumo(tmp_path):
+    repetido = _resultado().model_copy(update={"repetido": True, "arquivo": "b.pdf", "original": "a.pdf"})
+    wb = _abrir(tmp_path, [_resultado(), repetido])
+    assert wb["Preços"].max_row == 3  # cabeçalho + as 2 linhas do original
+    resumo = _linha_resumo(wb["Resumo"])
+    assert resumo["Caminho"] == "repetido"
+    assert resumo["Linhas"] == resumo["Para conferir"] == resumo["Novos"] == resumo["Custo estimado (US$)"] == 0
+    assert resumo["Alertas"] == "mesmo conteúdo de 'a.pdf', processado em 22/12/2026 10:00; nada a aprovar"
+
+
+def test_mesmo_arquivo_repetido_diz_se_ja_foi_aprovado(tmp_path):
+    pendente = _resultado().model_copy(update={"repetido": True})
+    aprovado = pendente.model_copy(update={"aprovado_em": datetime(2026, 12, 22, 11, 0)})
+    ws = _abrir(tmp_path, [pendente, aprovado])["Resumo"]
+    assert _linha_resumo(ws, 2)["Alertas"] == ("já processado em 22/12/2026 10:00; "
+                                              "as linhas estão na planilha daquele processamento")
+    assert _linha_resumo(ws, 3)["Alertas"] == "já processado em 22/12/2026 10:00 e aprovado; nada a aprovar"

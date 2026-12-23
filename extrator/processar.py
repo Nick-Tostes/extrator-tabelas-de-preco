@@ -271,8 +271,7 @@ def processar_arquivo(nome: str, dados: bytes, ctx: Contexto, agora: datetime | 
         anterior = ctx.base.buscar(hash_conteudo=hash_conteudo)
         if anterior is not None:
             copia = anterior.model_copy(update=dict(
-                arquivo=arquivo.nome, sha256=arquivo.sha256, aprovado_em=None,
-                alertas=[*anterior.alertas, f"mesmo conteúdo de {anterior.arquivo}"]))
+                arquivo=arquivo.nome, sha256=arquivo.sha256, aprovado_em=None, original=anterior.arquivo))
             ctx.base.registrar(copia)
             return copia
 

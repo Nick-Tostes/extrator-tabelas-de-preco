@@ -167,7 +167,7 @@ def test_duplicado_por_conteudo_devolve_o_arquivo_atual_e_pode_ser_aprovado(ctx)
     dados_b = pdf_linhas(titulo="versão B")
     r = processar_arquivo("b.pdf", dados_b, ctx, AGORA)
     assert r.repetido and r.arquivo == "b.pdf" and r.sha256 == _sha(dados_b)
-    assert any("mesmo conteúdo de a.pdf" in a for a in r.alertas)
+    assert r.original == "a.pdf"
     assert aprovar(_sha(dados_b), ctx, AGORA).aprovado_em == AGORA
     assert len(ctx.base.vigentes()) == 4
 

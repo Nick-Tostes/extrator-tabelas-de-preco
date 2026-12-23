@@ -83,10 +83,13 @@ tamanho e páginas e provar o mapa com uma demonstração.
 
 **Arquivos:** `extrator/planilha.py`, `extrator/processar.py`, `tests/test_planilha.py`
 
-- [ ] Resultado repetido não põe linhas na aba Preços.
-- [ ] No Resumo: Caminho "repetido", contagens zeradas, alerta "mesmo conteúdo de '<original>',
-  processado em dd/mm/aaaa hh:mm; nada a aprovar" (ou "já processado em …" quando é o mesmo
-  arquivo).
+- [x] Resultado repetido não põe linhas na aba Preços.
+- [x] No Resumo: Caminho "repetido", contagens zeradas e o aviso (também na saída do terminal):
+  - conteúdo igual ao de outro arquivo: "mesmo conteúdo de '<original>', processado em
+    dd/mm/aaaa hh:mm; nada a aprovar";
+  - mesmo arquivo, já aprovado: "já processado em … e aprovado; nada a aprovar";
+  - mesmo arquivo, pendente: "já processado em …; as linhas estão na planilha daquele
+    processamento".
 
 ### Tarefa 5: Aprovar pela planilha revisada
 

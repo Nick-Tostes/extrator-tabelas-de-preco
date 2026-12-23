@@ -88,6 +88,7 @@ class ResultadoArquivo(BaseModel):
     processado_em: datetime
     aprovado_em: datetime | None = None
     repetido: bool = False
+    original: str | None = None  # arquivo de mesmo conteúdo processado antes
 
     @property
     def para_conferir(self) -> int:

@@ -96,16 +96,26 @@ def _mudanca(m: Mudanca) -> list:
             pct.quantize(Decimal("0.01")) if pct is not None else None, m.vigencia_anterior, m.vigencia_nova]
 
 
+def aviso_repetido(r: ResultadoArquivo) -> str:
+    quando = f"{r.processado_em:%d/%m/%Y %H:%M}"
+    if r.original:
+        return f"mesmo conteúdo de '{r.original}', processado em {quando}; nada a aprovar"
+    if r.aprovado_em:
+        return f"já processado em {quando} e aprovado; nada a aprovar"
+    return f"já processado em {quando}; as linhas estão na planilha daquele processamento"
+
+
 def _alertas(r: ResultadoArquivo) -> str | None:
     itens = list(r.alertas)
     if r.recusa:
         itens.insert(0, f"recusado: {r.recusa}")
-    if r.repetido:
-        itens.insert(0, "já processado antes; resultado anterior reaproveitado")
     return "; ".join(itens) or None
 
 
 def _resumo(r: ResultadoArquivo) -> list:
+    if r.repetido:  # o resultado é o do processamento anterior: nada novo a contar aqui
+        return [r.fornecedor, r.arquivo, r.paginas, 0, 0, "repetido", None, 0, 0, 0, 0, 0, 0, 0, 0, Decimal("0"),
+                aviso_repetido(r), r.processado_em, r.aprovado_em]
     return [r.fornecedor, r.arquivo, r.paginas, len(r.linhas), r.para_conferir, r.caminho, r.estado_mapa,
             r.contagem("novo"), r.contagem("igual"), r.contagem("alterado"), r.contagem("conflito"),
             r.contagem("sumiu"), r.descartadas, r.tokens_entrada, r.tokens_saida, r.custo_usd, _alertas(r),
@@ -128,8 +138,8 @@ def escrever_planilha(caminho: Path, resultados: list[ResultadoArquivo]) -> None
     wb = Workbook()
     ws = wb.active
     ws.title = "Preços"
-    _precos(ws, [linha for r in resultados for linha in r.linhas])
-    # Arquivo repetido devolve o resultado anterior: as mudanças dele já foram para a base.
+    # Arquivo repetido devolve o resultado anterior: as linhas e mudanças dele já saíram naquela vez.
+    _precos(ws, [linha for r in resultados if not r.repetido for linha in r.linhas])
     mudancas = [_mudanca(m) for r in resultados if not r.repetido for m in r.mudancas if m.classificacao != "igual"]
     _escrever(wb.create_sheet("Mudanças"), "Mudancas", COLUNAS_MUDANCAS, mudancas,
               {6: FORMATO_PRECO, 7: FORMATO_PRECO, 8: FORMATO_PCT, 9: FORMATO_DATA, 10: FORMATO_DATA})
