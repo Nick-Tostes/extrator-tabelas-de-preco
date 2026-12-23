@@ -95,6 +95,23 @@ def test_casos_variacao_compara_por_partes_e_na_ordem():
     assert (c["certas"], c["preco_errado"], c["a_mais"]) == (2, 0, 0)
 
 
+def test_casos_variacao_com_ponto_medio_e_parte_de_enchimento():
+    esperadas = [_esp("P1", "Sofá", "2 lugares / Grade 3", Decimal("10"), Decimal("10")),
+                 _esp("C1", "Chaise", "Única / Grade 1", Decimal("30"), Decimal("30")),
+                 _esp("C1", "Chaise", "Única / Couro", Decimal("40"), Decimal("40"))]
+    linhas = [_lc("P1", "Sofá", "2 lugares · Grade 3", "10"), _lc("C1", "Chaise", "Couro", "40"),
+              _lc("C1", "Chaise", "Grade 1", "30")]
+    c = avaliar.comparar_casos(linhas, esperadas)
+    assert (c["certas"], c["a_mais"], c["faltando"]) == (3, 0, 0)
+
+
+def test_casos_parte_de_enchimento_ambigua_nao_casa():
+    esperadas = [_esp("C1", "Chaise", "Fixa / Couro", Decimal("40"), Decimal("40")),
+                 _esp("C1", "Chaise", "Giratória / Couro", Decimal("50"), Decimal("50"))]
+    c = avaliar.comparar_casos([_lc("C1", "Chaise", "Couro", "40")], esperadas)
+    assert c["a_mais"] == 1
+
+
 def test_casos_codigo_unico_casa_mesmo_com_nome_diferente():
     esperadas = [_esp("VF-02", "<a href='x'>Abajur Fenda</a>", "", Decimal("415"), Decimal("415"))]
     c = avaliar.comparar_casos([_lc("VF-02", "Abajur Fenda", "28 × 28 × 50", "415")], esperadas)

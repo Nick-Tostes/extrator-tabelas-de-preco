@@ -1,6 +1,6 @@
 import pytest
 
-from extrator import config
+from extrator import config, leitura
 from extrator.leitura import ler_paginas
 from extrator.portao import Recusado, validar
 from fabrica.pdfs import CABECALHO, pdf_em_branco, pdf_escaneado, pdf_linhas, pdf_paginas, pdf_senha
@@ -43,7 +43,7 @@ def test_recusa_paginas_demais(monkeypatch):
 
 def test_tempo_limite(monkeypatch):
     monkeypatch.setattr(config, "TEMPO_LEITURA_S", 0.01)
-    monkeypatch.setattr(config, "TEMPO_POR_MB_S", 0)
+    monkeypatch.setattr(config, "TEMPO_POR_PAGINA_S", 0)
     with pytest.raises(Recusado, match="passou do tempo limite. Envie uma versão mais leve"):
         _ler(pdf_linhas())
 
@@ -62,9 +62,17 @@ def test_saida_corrompida_do_filho_e_recusada(monkeypatch):
         _ler(pdf_linhas())
 
 
-def test_tempo_de_leitura_cresce_com_o_tamanho(monkeypatch):
-    from extrator.leitura import tempo_leitura
+def test_teto_de_leitura_cobre_o_limite_de_paginas(monkeypatch):
+    from extrator.leitura import teto_leitura
     monkeypatch.setattr(config, "TEMPO_LEITURA_S", 60)
-    monkeypatch.setattr(config, "TEMPO_POR_MB_S", 10)
-    assert tempo_leitura(0) == 60
-    assert tempo_leitura(20 * 1024 * 1024) == 260
+    monkeypatch.setattr(config, "TEMPO_POR_PAGINA_S", 2)
+    monkeypatch.setattr(config, "LIMITE_PAGINAS", 300)
+    assert teto_leitura() == 660
+
+
+def test_prazo_por_pagina_estoura_dentro_do_processo_de_leitura(monkeypatch):
+    monkeypatch.setattr(config, "TEMPO_LEITURA_S", 60)
+    monkeypatch.setattr(config, "TEMPO_POR_PAGINA_S", -0.29995)  # 200 páginas: prazo total ~0,01 s
+    monkeypatch.setattr(leitura, "teto_leitura", lambda: 60)  # o pai espera: quem encerra é o filho
+    with pytest.raises(Recusado, match="passou do tempo limite"):
+        _ler(pdf_paginas(200))

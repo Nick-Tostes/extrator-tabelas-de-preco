@@ -278,6 +278,16 @@ def test_variacao_composta_com_coluna_ou_linha_errada():
     assert [l.status for l in erradas] == ["CONFERIR"] * 3
 
 
+def test_variacao_composta_aceita_outros_separadores():
+    certas = [_linha(codigo="AB-01", produto="Sofá Teste", variacao=v, preco="10540", preco_texto="10.540,00")
+              for v in ("2 lugares · Grade 2", "2 lugares | Grade 2", "2 lugares; Grade 2", "2 lugares/Grade 2")]
+    errada = _linha(codigo="AB-02", produto="Sofá Teste", variacao="3 lugares · Grade 2",
+                    preco="20850", preco_texto="20.850,00")
+    conferir(certas, [GRADES], "br", "f")
+    conferir([errada], [GRADES], "br", "f")
+    assert [l.motivos for l in certas] == [[]] * 4 and errada.status == "CONFERIR"
+
+
 CARTOES = Pagina(numero=1, texto=(
     "      Mesa Basalto                          Mesa Quartzo\n"
     "                                            QUA-45 · Ø 45 × 55 cm\n"

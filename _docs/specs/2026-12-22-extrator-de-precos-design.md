@@ -350,7 +350,7 @@ Página em branco é ignorada; página repetida é pulada com alerta ("página N
 
 | Ameaça | Controle |
 |---|---|
-| Arquivo malicioso | O tipo é conferido pelos bytes iniciais, não pela extensão. Limites: 20 MB, 300 páginas, 10 arquivos por envio. PDF com senha é recusado. Só se extrai texto e se renderiza imagem: nada de JavaScript, anexos ou formulários. A leitura roda num processo separado, com tempo limite (60 s mais 10 s por MB) e, no Linux, limite de memória. Se travar, o processo morre e o arquivo é recusado |
+| Arquivo malicioso | O tipo é conferido pelos bytes iniciais, não pela extensão. Limites: 20 MB, 300 páginas, 10 arquivos por envio. PDF com senha é recusado. Só se extrai texto e se renderiza imagem: nada de JavaScript, anexos ou formulários. A leitura roda num processo separado, com tempo limite (60 s mais 2 s por página, controlado dentro do processo de leitura; o processo principal tem um teto absoluto para o caso de o filho travar) e, no Linux, limite de memória. Se travar, o processo morre e o arquivo é recusado |
 | Instrução escondida | A IA não tem ferramenta nenhuma: só devolve dados no formato fixo, e campo fora dele é rejeitado. Preço alterado pela IA é pego pela regra "preço no texto". A página com texto suspeito ganha alerta |
 | Mapa envenenado | O mapa é JSON validado, sem código e sem expressão regular. Só é promovido depois de 3 concordâncias com aprovação humana |
 | Fórmula no Excel | Regra de formato da seção 10 |

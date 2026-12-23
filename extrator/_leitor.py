@@ -7,10 +7,29 @@ não abre anexos e não preenche formulários.
 import base64
 import io
 import json
+import os
 import re
 import sys
+import threading
 
 DANIFICADO = "O arquivo está danificado. Envie de novo."
+TEMPO_ESGOTADO = "A leitura do PDF passou do tempo limite. Envie uma versão mais leve."
+
+
+def _esgotar() -> None:
+    sys.stdout.write(json.dumps({"erro": TEMPO_ESGOTADO}))
+    sys.stdout.flush()
+    os._exit(0)
+
+
+def _prazo(segundos: float, anterior: threading.Timer | None = None) -> threading.Timer:
+    """Encerra este processo quando o prazo acaba, mesmo no meio de uma página."""
+    if anterior is not None:
+        anterior.cancel()
+    relogio = threading.Timer(max(segundos, 0), _esgotar)
+    relogio.daemon = True
+    relogio.start()
+    return relogio
 
 
 def _limitar_memoria(limite: int) -> None:
@@ -34,9 +53,14 @@ def _tabelas(pagina, ajustes=None) -> list:
     return [[[" ".join((c or "").split()) for c in linha] for linha in tabela] for tabela in brutas]
 
 
-def ler(dados: bytes, limite_paginas: int, min_caracteres: int, lado_max: int) -> dict:
+def ler(dados: bytes, limite_paginas: int, min_caracteres: int, lado_max: int,
+        tempo_base: float = 60, tempo_por_pagina: float = 2) -> dict:
+    import time
+
     import pdfplumber
 
+    inicio = time.monotonic()
+    relogio = _prazo(tempo_base)  # abrir e contar as páginas cabe no tempo base
     try:
         pdf = pdfplumber.open(io.BytesIO(dados))
         total = len(pdf.pages)
@@ -45,6 +69,8 @@ def ler(dados: bytes, limite_paginas: int, min_caracteres: int, lado_max: int) -
     with pdf:
         if total > limite_paginas:
             return {"erro": f"O PDF tem mais de {limite_paginas} páginas, o limite deste sistema."}
+        # Tabela grande leva tempo pelo número de páginas; uma página pesada sozinha estoura logo.
+        relogio = _prazo(tempo_base + tempo_por_pagina * total - (time.monotonic() - inicio), relogio)
         paginas = []
         for numero, pagina in enumerate(pdf.pages, start=1):
             texto = pagina.extract_text(layout=True) or ""
@@ -68,15 +94,17 @@ def ler(dados: bytes, limite_paginas: int, min_caracteres: int, lado_max: int) -
                 "tabelas_linhas": _tabelas(pagina),
                 "tabelas_texto": _tabelas(pagina, {"vertical_strategy": "text", "horizontal_strategy": "text"}),
             })
+    relogio.cancel()
     return {"paginas": paginas}
 
 
 def main() -> None:
     limite_paginas, min_caracteres, lado_max, memoria = map(int, sys.argv[1:5])
+    tempo_base, tempo_por_pagina = map(float, sys.argv[5:7])
     _limitar_memoria(memoria)
     dados = sys.stdin.buffer.read()
     try:
-        saida = ler(dados, limite_paginas, min_caracteres, lado_max)
+        saida = ler(dados, limite_paginas, min_caracteres, lado_max, tempo_base, tempo_por_pagina)
     except MemoryError:
         saida = {"erro": "O PDF exige memória demais para ser lido."}
     except Exception:

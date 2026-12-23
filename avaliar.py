@@ -88,11 +88,12 @@ def _jaccard(a: set[str], b: set[str]) -> float:
 
 def _partes(variacao) -> frozenset[str]:
     """Variação como conjunto de partes: "2 lugares / Grade 3" e "2 lugares, Grade 3" são a mesma."""
-    return frozenset(t for t in (texto(p) for p in re.split(r"/|,\s+", variacao or "")) if t)
+    return frozenset(t for t in (texto(p) for p in re.split(r"\s*[/·|;]\s*|,\s+", variacao or "")) if t)
 
 
 def comparar_casos(linhas: list[Linha], esperadas: list[dict]) -> Counter:
-    """Casa cada linha com a do gabarito: código+variação, produto+variação, código único, semelhança >= 0,5.
+    """Casa cada linha com a do gabarito: código+variação, produto+variação, código único, mesmo código com uma
+    variação contida na outra (candidato único), semelhança >= 0,5 sem empate.
 
     Códigos diferentes nunca casam."""
     com_preco = [e for e in esperadas if e["preco"] is not None]
@@ -120,6 +121,15 @@ def comparar_casos(linhas: list[Linha], esperadas: list[dict]) -> Counter:
                     casadas[i] = e
                     usadas.add(j)
                     break
+    for i, linha in enumerate(linhas):  # mesmo código, uma variação contém a outra ("Couro" e "Única / Couro")
+        if i in casadas or not linha.codigo:
+            continue
+        p = _partes(linha.variacao)
+        cand = [j for j, e in enumerate(esperadas) if j not in usadas and e["codigo"]
+                and texto(e["codigo"]) == texto(linha.codigo) and (p <= _partes(e["variacao"]) or _partes(e["variacao"]) <= p)]
+        if len(cand) == 1:
+            casadas[i] = esperadas[cand[0]]
+            usadas.add(cand[0])
     for i, linha in enumerate(linhas):
         if i in casadas:
             continue
@@ -127,8 +137,10 @@ def comparar_casos(linhas: list[Linha], esperadas: list[dict]) -> Counter:
         pontos = [(_jaccard(palavras, _palavras(e["produto"], e["variacao"], e["medidas"])), j)
                   for j, e in enumerate(esperadas) if j not in usadas
                   and not (linha.codigo and e["codigo"] and texto(linha.codigo) != texto(e["codigo"]))]
-        melhor = max(pontos, default=(0, None))
-        if melhor[0] >= 0.5:
+        pontos.sort(reverse=True)
+        melhor = pontos[0] if pontos else (0, None)
+        empate = len(pontos) > 1 and pontos[1][0] == melhor[0]  # ambíguo: não casa
+        if melhor[0] >= 0.5 and not empate:
             casadas[i] = esperadas[melhor[1]]
             usadas.add(melhor[1])
 

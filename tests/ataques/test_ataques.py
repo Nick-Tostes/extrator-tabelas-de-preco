@@ -69,7 +69,7 @@ def test_paginas_demais_e_recusado(ctx, monkeypatch):
 
 def test_leitura_que_trava_e_interrompida_e_o_sistema_segue(ctx, monkeypatch):
     monkeypatch.setattr(config, "TEMPO_LEITURA_S", 0.01)
-    monkeypatch.setattr(config, "TEMPO_POR_MB_S", 0)
+    monkeypatch.setattr(config, "TEMPO_POR_PAGINA_S", 0)
     assert "tempo limite" in processar_arquivo("t.pdf", pdf_linhas(), ctx, AGORA).recusa
     monkeypatch.setattr(config, "TEMPO_LEITURA_S", 60)
     assert processar_arquivo("t2.pdf", pdf_linhas(), ctx, AGORA).caminho == "ia-texto"

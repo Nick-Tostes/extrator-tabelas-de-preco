@@ -22,7 +22,7 @@ _UNIDADE_APOS = re.compile(r"\s*(?:(?:mm|cm|m2|m|kg|g|ml|l|x)(?![a-z])|%)")
 _CELULA = re.compile(r"\S+(?: \S+)*")  # colunas do layout: separadas por 2 espaços ou mais
 # Célula sem preço ("—", "×", "sob consulta"): conta como coluna, para não deslocar as outras.
 _CELULA_VAZIA = re.compile(r"(?:(?<=\s\s)|^)[—–\-×x](?=\s\s|\s*$)|(?<!\S)(?:sob consulta|consulte)(?!\S)")
-_PARTES = re.compile(r"/|,\s+")
+_PARTES = re.compile(r"\s*[/·|;]\s*|,\s+")  # "2 lugares, Grade 1", "2 lugares · Grade 1"...
 _ENCHIMENTO = re.compile(r"[\s.·:*…\-–—]*")
 # Cara de código ("VD-140", "PD1107PT"), achado no texto mesmo que a IA não o tenha devolvido.
 _CARA_DE_CODIGO = re.compile(r"(?<![a-z0-9])(?:[a-z]{1,5}-\d{1,5}[a-z0-9]*|[a-z]{1,4}\d{3,}[a-z]*)(?![a-z0-9])")

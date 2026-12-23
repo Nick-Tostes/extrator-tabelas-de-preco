@@ -117,6 +117,10 @@ tamanho e páginas e provar o mapa com uma demonstração.
   da medição local das três tabelas grandes (Tarefa 8); até lá, 10 s por MB.
 - [x] Os ataques de 5.000 páginas e 120 MB continuam recusados; o de leitura lenta continua
   estourando o tempo.
+- Mudança na medição: por MB, o ataque de leitura lenta (1 página, 8,7 MB) ganhou 143 s e passou
+  em 84 s. O tempo passou a ser **por página** (60 s + 2 s por página), controlado no processo de
+  leitura depois de contar as páginas; o teto absoluto do processo principal é o do limite de
+  páginas. Ataque recusado em 62,8 s; a tabela de exemplo lê 5 páginas em 1,9 s.
 
 ### Tarefa 7: Demonstração do mapa
 

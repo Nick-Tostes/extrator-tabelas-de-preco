@@ -6,8 +6,8 @@ from pathlib import Path
 
 LIMITE_BYTES = 20 * 1024 * 1024
 LIMITE_PAGINAS = 300
-TEMPO_LEITURA_S = 60  # base; a leitura ganha mais TEMPO_POR_MB_S a cada MB do arquivo
-TEMPO_POR_MB_S = 10  # provisório até a medição das tabelas grandes
+TEMPO_LEITURA_S = 60  # base; depois de contar as páginas, a leitura ganha TEMPO_POR_PAGINA_S por página
+TEMPO_POR_PAGINA_S = 2  # provisório até a medição das tabelas grandes
 MEMORIA_LEITURA_BYTES = 1024 * 1024 * 1024  # só vale no Linux
 MIN_CARACTERES_TEXTO = 20
 LADO_MAX_IMAGEM_PX = 1568
