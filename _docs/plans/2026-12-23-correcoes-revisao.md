@@ -137,10 +137,10 @@ tamanho e páginas e provar o mapa com uma demonstração.
 - [x] `pytest` inteiro verde (227).
 - [x] Gravar os pedidos de novo (`avaliar.py --gravar`), subagentes somente leitura respondem
   no formato novo, medir com `--respostas`. Gabarito: a versão corrigida da pessoa.
-  O arquivo `Gabarito desenvolvimento.xlsx` em `dados/` ainda tem IPZ-65 a 1.270 (D2 e DU4);
-  a medição conta 1.490 como "preço errado", em CONFERIR.
-- [x] Erro silencioso continua zero; status certo nos 31 casos; 567 de 569 preços certos (os 2 são
-  o IPZ-65 acima); % para conferir 40,9% (antes 37%, com os itens sem preço que agora viram linha).
+  Gabarito corrigido em 23/12 com o aval da pessoa: IPZ-65 Freijó a 1.490 no D2 e no DU4
+  (promoção vencida); cópia em Downloads como "Gabarito desenvolvimento - final.xlsx".
+- [x] Erro silencioso continua zero; status certo nos 31 casos; 569 de 569 preços certos com o
+  gabarito corrigido; % para conferir 40,9% (antes 37%, com os itens sem preço que agora viram linha).
   Achados na medição e corrigidos com regra geral: separador "·" na variação (conferência, chave
   do item e medição), preço vazio definindo coluna na cobertura, repetido renomeado mostrando o
   nome antigo, prazo de leitura por MB deixando passar a página pesada (ver Tarefa 6).
