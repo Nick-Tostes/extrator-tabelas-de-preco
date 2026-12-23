@@ -6,7 +6,8 @@ from falsos import ClienteFalso, Resposta
 
 
 def _resposta(*linhas, fornecedor="Madeiras Silva", **extra):
-    campos = {"e_tabela_de_precos_de_fornecedor": True, "paginas_fora_de_contexto": [], **extra}
+    campos = {"e_tabela_de_precos_de_fornecedor": True, "paginas_fora_de_contexto": [],
+              "paginas_com_instrucao": [], **extra}
     return Resposta(RespostaIA(fornecedor=fornecedor, linhas=list(linhas), **campos))
 
 
@@ -102,3 +103,22 @@ def test_prompt_cita_todos_os_campos_do_formato():
     for modelo in (RespostaIA, LinhaIA):
         for campo in modelo.model_fields:
             assert campo in SISTEMA, campo
+
+
+def test_instrucao_e_motivo_juntam_os_lotes():
+    cliente = ClienteFalso([
+        _resposta(paginas_com_instrucao=[3]),
+        _resposta(paginas_com_instrucao=[6], motivo_se_nao_for_tabela="ilegivel"),
+    ])
+    r = ExtratorIA(cliente).extrair(_paginas(7))
+    assert r.paginas_com_instrucao == [3, 6]
+    assert r.motivo_se_nao_for_tabela == "ilegivel"
+
+
+def test_linha_ia_tem_preco_normal_e_fim_da_promocao_com_padrao_nulo():
+    linha = _linha("A", 1)
+    assert linha.preco_normal_texto is None and linha.promocao_ate is None
+
+
+def test_paginas_com_instrucao_e_obrigatorio_no_formato():
+    assert "paginas_com_instrucao" in RespostaIA.model_json_schema()["required"]
