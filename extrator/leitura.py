@@ -24,6 +24,7 @@ def ler_paginas(arquivo: ArquivoAceito) -> list[Pagina]:
         str(config.LIMITE_PAGINAS), str(config.MIN_CARACTERES_TEXTO),
         str(config.LADO_MAX_IMAGEM_PX), str(config.MEMORIA_LEITURA_BYTES),
         str(config.TEMPO_LEITURA_S), str(config.TEMPO_POR_PAGINA_S),
+        str(config.POUCO_TEXTO), str(config.FIGURA_GRANDE),
     ]
     try:
         r = subprocess.run(comando, input=arquivo.dados, capture_output=True, timeout=teto_leitura())

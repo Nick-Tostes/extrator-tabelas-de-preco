@@ -280,7 +280,7 @@ def test_tabela_sem_linhas_e_recusada(ctx):
 def test_pagina_fora_de_contexto_gera_alerta(ctx):
     ctx.ia.paginas_fora_de_contexto = [1]
     r = processar_arquivo("f.pdf", pdf_linhas(), ctx, AGORA)
-    assert "página 1 não traz tabela de preços do fornecedor" in r.alertas
+    assert "página 1 não foi lida como tabela de preços: confira se há preços nela" in r.alertas
     assert all(MOTIVO_FORA_DE_CONTEXTO in l.motivos for l in r.linhas)
 
 
@@ -469,3 +469,14 @@ def test_repetido_mesmo_com_produto_e_variacao_divididos_de_outro_jeito(ctx):
                              pagina=1) for c, p, v, u, preco in ITENS]
     r = processar_arquivo("escaneado.pdf", pdf_escaneado(), ctx, AGORA)
     assert r.repetido and r.original == "texto.pdf"
+
+
+def test_sem_moeda_no_texto_nem_na_ia_fica_em_branco_para_conferir(ctx):
+    from extrator.conferencia import prioridade
+    from extrator.processar import ALERTA_SEM_MOEDA, MOTIVO_SEM_MOEDA
+    ctx.ia.moeda = None
+    r = processar_arquivo("sem.pdf", pdf_linhas(simbolo=""), ctx, AGORA)
+    assert {l.moeda for l in r.linhas} == {None}
+    assert all(MOTIVO_SEM_MOEDA in l.motivos and prioridade(l) == "alta" for l in r.linhas)
+    assert ALERTA_SEM_MOEDA in r.alertas
+

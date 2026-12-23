@@ -4,7 +4,7 @@ from decimal import Decimal
 import pytest
 
 from extrator.base import Base
-from extrator.modelos import Linha, ResultadoArquivo
+from extrator.modelos import Linha, ResultadoArquivo, Revisada
 
 FORN = "madeiras silva"
 HOJE = date(2026, 12, 22)
@@ -145,7 +145,7 @@ def _com_revisao(base, revisao):
 
 
 def test_aprovar_com_revisao_grava_o_que_a_pessoa_deixou_ok(base):
-    r = _com_revisao(base, {1: Decimal("189.90"), 2: Decimal("35")})
+    r = _com_revisao(base, {1: Revisada(Decimal("189.90"), "BRL"), 2: Revisada(Decimal("35"), "BRL")})
     assert {l.produto: l.preco for l in base.vigentes()} == {"Painel": Decimal("189.90"), "Cola": Decimal("35")}
     cola = base.buscar(sha="s1").linhas[1]
     assert cola.status == "OK" and cola.preco == Decimal("35") and "conferido pela pessoa" in cola.motivos
@@ -177,3 +177,24 @@ def test_base_antiga_ganha_as_colunas_novas(tmp_path):
     _aprovado(b, [_linha()], "s1")
     assert b.vigentes()[0].moeda == "BRL"
     b.fechar()
+
+
+def test_aprovar_com_revisao_aplica_a_moeda_da_pessoa(base):
+    from extrator.modelos import Revisada
+    linha = _linha()
+    linha.moeda = None
+    linha.marcar("moeda não identificada no documento")
+    base.registrar(_resultado([linha], "s1"))
+    base.aprovar("s1", QUANDO, revisao={1: Revisada(Decimal("189.90"), "EUR")})
+    assert base.vigentes()[0].moeda == "EUR"
+    assert "conferido pela pessoa" in base.buscar(sha="s1").linhas[0].motivos
+
+
+def test_aprovar_recusa_linha_ok_sem_moeda_e_nao_grava_nada(base):
+    from extrator.modelos import Revisada
+    sem = _linha()
+    sem.moeda = None
+    base.registrar(_resultado([_linha(produto="Cola"), sem], "s1"))
+    with pytest.raises(ValueError, match="Moeda"):
+        base.aprovar("s1", QUANDO, revisao={1: Revisada(Decimal("189.90"), "BRL"), 2: Revisada(Decimal("189.90"), None)})
+    assert base.vigentes() == [] and base.buscar(sha="s1").aprovado_em is None

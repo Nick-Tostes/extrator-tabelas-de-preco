@@ -99,7 +99,9 @@ O preço é sempre `Decimal`, nunca `float`, e mantém as casas decimais do PDF.
 
 **Leitura por página.** Uma página com texto vira texto extraído pelo `pdfplumber`,
 preservando a disposição das colunas. Uma página com menos de 20 caracteres úteis é tratada
-como escaneada e vira imagem PNG em resolução limitada. A IA nunca recebe o PDF inteiro como
+como escaneada e vira imagem PNG em resolução limitada. Também vira imagem a página com menos de
+200 caracteres e uma figura que cobre 30% dela ou mais: o texto solto (título, número de página) não
+é a tabela, que está na figura. A IA nunca recebe o PDF inteiro como
 documento, porque isso cobra texto **e** imagem de cada página.
 
 **Chamada à IA.**
@@ -120,7 +122,9 @@ documento, porque isso cobra texto **e** imagem de cada página.
   contradizer na linha (código, medida, cor ou preço que não combina com o item); a linha vai para
   CONFERIR com "documento inconsistente: …".
 - **Moeda.** Vale o sinal mais citado no texto ("R$", "US$" ou "$" sozinho, "€", "EUR", o nome da
-  moeda). Sem sinal, a `moeda` da IA (imagem, país do fornecedor); sem nada, BRL. Fora de BRL, o
+  moeda). Sem sinal, a `moeda` da IA (imagem, país do fornecedor). Sem nada, a coluna Moeda fica em
+  branco, as linhas vão para CONFERIR com "moeda não identificada no documento" (prioridade alta) e o
+  Resumo avisa "moeda não identificada: preencha a coluna Moeda antes de aprovar". Fora de BRL, o
   Resumo avisa "preços em EUR: a planilha não converte moeda" (com "(indicada pela IA, sem sinal
   de moeda no texto)" quando veio da IA), e a linha segue como está. A base guarda a moeda.
 - **Número sem centavos.** O formato (br ou us) sai dos preços com centavos; sem nenhum, do
@@ -164,7 +168,8 @@ marca a linha como CONFERIR e acrescenta um motivo legível.
 | Separador decimal de outro formato, ou 3 casas depois dele ("3,370" num documento br) | "separador decimal ambíguo ou de outro formato: confira se é milhar ou centavo" |
 | Preço abaixo de 1/5 ou acima de 5× a mediana das variações do produto | "valor fora do padrão das outras variações do produto" |
 | Preço corrigido por errata | "preço corrigido por errata" |
-| Página marcada pela IA como fora de contexto, ou documento que pode não ser tabela | "página marcada como fora de contexto" / "o documento pode não ser uma tabela de preços de fornecedor" |
+| Página marcada pela IA como fora de contexto, ou documento que pode não ser tabela | "página marcada como fora de contexto" / "o documento pode não ser uma tabela de preços de fornecedor"; a página gera o alerta "página N não foi lida como tabela de preços: confira se há preços nela" |
+| Nem o texto nem a IA indicam a moeda | "moeda não identificada no documento" |
 | Tabela vencida (data de validade no texto já passou) | "tabela vencida em dd/mm/aaaa" (todas as linhas) |
 | O preço não tem número, ou é zero (sob consulta, esgotado, "—") | "sem preço no documento: '…'" |
 | O preço tem número, mas não se converte | "preço ilegível: '…'" |
@@ -321,8 +326,9 @@ disso, porque juntar dois itens diferentes é pior que separar dois iguais.
   aprovação, com alerta (seção 6).
 - **Aprovar pela planilha revisada:** a pessoa corrige o preço de uma linha em CONFERIR, troca
   o Status para OK e roda `aprovar <pdf> --planilha <revisada.xlsx>`. Entram só as linhas que
-  ela deixou OK, com o preço dela, e a linha ganha o motivo "conferido pela pessoa". O vínculo
-  é a coluna Nº e o Arquivo. Sem `--planilha`, entram só as linhas OK do sistema.
+  ela deixou OK, com o preço e a moeda dela (BRL, USD ou EUR), e a linha ganha o motivo
+  "conferido pela pessoa". Linha OK sem moeda recusa o arquivo, sem gravar nada, até a pessoa
+  preencher a coluna Moeda. O vínculo é a coluna Nº e o Arquivo. Sem `--planilha`, entram só as linhas OK do sistema.
 - **Dentro do mesmo arquivo:** a mesma chave com o mesmo preço vira uma linha só, e o descarte
   é contado no Resumo. A mesma chave com preço diferente é o conflito da seção 7.
 - **Alerta de nome desalinhado:** se um arquivo traz mais de 30% de itens novos **e** mais de

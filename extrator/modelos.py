@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, Field
 
@@ -11,6 +11,13 @@ from extrator import config
 Status = Literal["OK", "CONFERIR"]
 Classificacao = Literal["novo", "igual", "alterado", "conflito", "sumiu"]
 Caminho = Literal["mapa", "ia-texto", "ia-imagem", "misto", "recusado"]
+MOEDAS = ("BRL", "USD", "EUR")
+
+
+class Revisada(NamedTuple):
+    """O que a pessoa deixou numa linha OK da planilha revisada."""
+    preco: Decimal
+    moeda: str | None
 
 
 class Pagina(BaseModel):
@@ -23,7 +30,8 @@ class Pagina(BaseModel):
 
     @property
     def tem_texto(self) -> bool:
-        return len("".join(self.texto.split())) >= config.MIN_CARACTERES_TEXTO
+        """Há texto para conferir o que a IA leu. Página que foi como imagem não tem."""
+        return self.imagem_png_b64 is None and len("".join(self.texto.split())) >= config.MIN_CARACTERES_TEXTO
 
 
 class Linha(BaseModel):
@@ -35,7 +43,7 @@ class Linha(BaseModel):
     unidade: str | None = None
     preco: Decimal | None
     preco_texto: str
-    moeda: str = "BRL"
+    moeda: str | None = "BRL"  # nada: o documento não diz a moeda
     vigencia: date | None = None
     pagina: int
     arquivo: str
@@ -57,7 +65,7 @@ class Mudanca(BaseModel):
     variacao: str | None = None
     preco_anterior: Decimal | None = None
     preco_novo: Decimal | None = None
-    moeda: str = "BRL"
+    moeda: str | None = "BRL"  # nada: o documento não diz a moeda
     vigencia_anterior: date | None = None
     vigencia_nova: date | None = None
 

@@ -63,7 +63,11 @@ def _aprovar(args) -> None:
             if revisao is None:
                 print(f"{caminho.name}: não está na planilha revisada; nada gravado")
                 continue
-        r = aprovar(sha, ctx, revisao=revisao)
+        try:
+            r = aprovar(sha, ctx, revisao=revisao)
+        except ValueError as erro:
+            print(f"{caminho.name}: {erro}")
+            continue
         print(f"{caminho.name}: aprovado ({r.contagem('novo')} novos, {r.contagem('alterado')} alterados, "
               f"{r.contagem('conflito')} conflitos não gravados)")
 

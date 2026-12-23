@@ -17,7 +17,7 @@ from openpyxl.worksheet.table import Table, TableStyleInfo
 
 from extrator import VERSAO
 from extrator.conferencia import prioridade
-from extrator.modelos import Linha, Mudanca, ResultadoArquivo
+from extrator.modelos import MOEDAS, Linha, Mudanca, ResultadoArquivo, Revisada
 from extrator.normalizar import converter_preco
 
 COLUNAS_PRECOS = ["Nº", "Fornecedor", "Código do fornecedor", "Produto", "Variação", "Unidade", "Preço", "Moeda",
@@ -49,9 +49,10 @@ LEGENDA = [
      "documento inconsistente e afins). Destaque mais forte."),
     ("Prioridade baixa", "O preço foi achado na página e só a posição dele na linha do item, ou a leitura de imagem, "
      "não deu para confirmar; ou o documento não traz preço para o item (célula vazia, sob consulta)."),
-    ("Moeda", "A moeda do documento (BRL, USD, EUR). A planilha não converte: o preço fica como está no PDF."),
-    ("Aprovar uma linha", "Para aprovar uma linha em CONFERIR, corrija o preço se preciso, troque o Status para OK "
-     "e rode aprovar com esta planilha."),
+    ("Moeda", "A moeda do documento (BRL, USD, EUR). A planilha não converte: o preço fica como está no PDF. "
+     "Em branco quando o documento não diz: preencha antes de aprovar."),
+    ("Aprovar uma linha", "Para aprovar uma linha em CONFERIR, corrija o preço e a moeda se preciso, troque o Status "
+     "para OK e rode aprovar com esta planilha."),
     ("Caminho mapa", "Lido por um mapa aprendido, sem IA e sem custo."),
     ("Caminho ia-texto", "A IA leu o texto das páginas."),
     ("Caminho ia-imagem", "A IA leu a imagem das páginas (PDF escaneado)."),
@@ -117,21 +118,26 @@ def _preco_revisado(valor) -> Decimal | None:
     return converter_preco(valor, "br") if isinstance(valor, str) else None
 
 
-def ler_revisao(caminho: Path) -> dict[str, dict[int, Decimal]]:
-    """Da planilha revisada pela pessoa: por arquivo, o Nº de cada linha deixada OK e o preço dela.
+def _moeda_revisada(valor) -> str | None:
+    moeda = valor.strip().upper() if isinstance(valor, str) else None
+    return moeda if moeda in MOEDAS else None
+
+
+def ler_revisao(caminho: Path) -> dict[str, dict[int, Revisada]]:
+    """Da planilha revisada pela pessoa: por arquivo, o Nº de cada linha deixada OK, o preço e a moeda dela.
 
     Só lê valores; fórmula não é calculada (vale o último valor salvo pelo Excel, ou nada).
     """
     ws = load_workbook(caminho, read_only=True, data_only=True)["Preços"]
     linhas = ws.iter_rows(values_only=True)
     colunas = {nome: i for i, nome in enumerate(next(linhas, ()))}
-    revisao: dict[str, dict[int, Decimal]] = {}
+    revisao: dict[str, dict[int, Revisada]] = {}
     for valores in linhas:
         status, numero, arquivo = (valores[colunas[c]] for c in ("Status", "Nº", "Arquivo"))
         preco = _preco_revisado(valores[colunas["Preço"]])
         if (isinstance(status, str) and status.strip().upper() == "OK" and isinstance(numero, int)
                 and isinstance(arquivo, str) and preco is not None):
-            revisao.setdefault(arquivo, {})[numero] = preco
+            revisao.setdefault(arquivo, {})[numero] = Revisada(preco, _moeda_revisada(valores[colunas["Moeda"]]))
     return revisao
 
 

@@ -146,15 +146,15 @@ def _revisar(tmp_path, edicoes):
 
 def test_ler_revisao_traz_as_linhas_ok_com_o_preco_da_pessoa(tmp_path):
     caminho = _revisar(tmp_path, [(3, "Status", "OK"), (3, "Preço", 35)])
-    assert ler_revisao(caminho) == {"a.pdf": {1: Decimal("189.9"), 2: Decimal("35")}}
+    assert ler_revisao(caminho) == {"a.pdf": {1: (Decimal("189.9"), "BRL"), 2: (Decimal("35"), "BRL")}}
 
 
 def test_ler_revisao_ignora_preco_invalido_e_status_conferir(tmp_path):
     caminho = _revisar(tmp_path, [(2, "Status", "CONFERIR"), (3, "Status", " ok "), (3, "Preço", "1.490,00")])
-    assert ler_revisao(caminho) == {"a.pdf": {2: Decimal("1490.00")}}
+    assert ler_revisao(caminho) == {"a.pdf": {2: (Decimal("1490.00"), "BRL")}}
     for invalido in (0, "abc", None, -5):
         caminho = _revisar(tmp_path, [(3, "Status", "OK"), (3, "Preço", invalido)])
-        assert ler_revisao(caminho) == {"a.pdf": {1: Decimal("189.9")}}
+        assert ler_revisao(caminho) == {"a.pdf": {1: (Decimal("189.9"), "BRL")}}
 
 
 def test_repetido_mostra_o_custo_da_leitura_que_o_descobriu(tmp_path):
@@ -171,3 +171,8 @@ def test_prioridade_e_moeda_nas_abas(tmp_path):
     precos = [dict(zip([c.value for c in wb["Preços"][1]], [c.value for c in linha])) for linha in wb["Preços"].iter_rows(min_row=2)]
     assert [p["Prioridade"] for p in precos] == [None, "alta", "baixa"]
     assert _linha_resumo(wb["Mudanças"], 2)["Moeda"] == "EUR"
+
+
+def test_ler_revisao_traz_a_moeda_da_pessoa(tmp_path):
+    caminho = _revisar(tmp_path, [(2, "Moeda", " eur "), (3, "Status", "OK"), (3, "Preço", 35), (3, "Moeda", "R$")])
+    assert ler_revisao(caminho) == {"a.pdf": {1: (Decimal("189.9"), "EUR"), 2: (Decimal("35"), None)}}

@@ -1,6 +1,6 @@
 """Leitura de um PDF não confiável. Roda em processo separado (ver leitura.py).
 
-Só extrai texto, tabelas e, nas páginas sem texto, uma imagem. Não executa JavaScript,
+Só extrai texto, tabelas e, nas páginas sem texto (ou com pouco texto e uma figura grande), uma imagem. Não executa JavaScript,
 não abre anexos e não preenche formulários.
 """
 
@@ -53,8 +53,21 @@ def _tabelas(pagina, ajustes=None) -> list:
     return [[[" ".join((c or "").split()) for c in linha] for linha in tabela] for tabela in brutas]
 
 
+def _maior_figura(pagina) -> float:
+    """Fração da página coberta pela maior figura, recortada aos limites da página."""
+    area = pagina.width * pagina.height
+    maior = 0.0
+    for f in pagina.images:
+        largura = min(f["x1"], pagina.width) - max(f["x0"], 0)
+        altura = min(f["bottom"], pagina.height) - max(f["top"], 0)
+        if largura > 0 and altura > 0:
+            maior = max(maior, largura * altura / area)
+    return maior
+
+
 def ler(dados: bytes, limite_paginas: int, min_caracteres: int, lado_max: int,
-        tempo_base: float = 60, tempo_por_pagina: float = 2) -> dict:
+        tempo_base: float = 60, tempo_por_pagina: float = 2,
+        pouco_texto: int = 200, figura_grande: float = 0.30) -> dict:
     import time
 
     import pdfplumber
@@ -77,7 +90,9 @@ def ler(dados: bytes, limite_paginas: int, min_caracteres: int, lado_max: int,
             texto = "\n".join(linha.rstrip() for linha in texto.splitlines())
             texto = re.sub(r"\n{3,}", "\n\n", texto).strip("\n")
             imagem, em_branco = None, False
-            if len("".join(texto.split())) < min_caracteres:
+            caracteres = len("".join(texto.split()))
+            # texto solto em volta de uma figura grande (título, nº de página): a tabela está na figura
+            if caracteres < min_caracteres or (caracteres < pouco_texto and _maior_figura(pagina) >= figura_grande):
                 resolucao = min(150, lado_max * 72 / max(pagina.width, pagina.height))
                 figura = pagina.to_image(resolution=resolucao).original
                 menor, maior = figura.convert("L").getextrema()
@@ -101,10 +116,12 @@ def ler(dados: bytes, limite_paginas: int, min_caracteres: int, lado_max: int,
 def main() -> None:
     limite_paginas, min_caracteres, lado_max, memoria = map(int, sys.argv[1:5])
     tempo_base, tempo_por_pagina = map(float, sys.argv[5:7])
+    pouco_texto, figura_grande = int(sys.argv[7]), float(sys.argv[8])
     _limitar_memoria(memoria)
     dados = sys.stdin.buffer.read()
     try:
-        saida = ler(dados, limite_paginas, min_caracteres, lado_max, tempo_base, tempo_por_pagina)
+        saida = ler(dados, limite_paginas, min_caracteres, lado_max, tempo_base, tempo_por_pagina,
+                    pouco_texto, figura_grande)
     except MemoryError:
         saida = {"erro": "O PDF exige memória demais para ser lido."}
     except Exception:

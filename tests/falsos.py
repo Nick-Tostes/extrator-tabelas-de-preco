@@ -44,7 +44,7 @@ class IAFalsa:
 
     def __init__(self, fornecedor, linhas, cnpj=None, vigencia_inicio=None, valida_ate=None, paginas_falhas=None,
                  e_tabela=True, paginas_fora_de_contexto=None, paginas_com_instrucao=None,
-                 motivo_se_nao_for_tabela=None, moeda=None):
+                 motivo_se_nao_for_tabela=None, moeda="BRL"):
         self.fornecedor, self.linhas, self.cnpj = fornecedor, linhas, cnpj
         self.vigencia_inicio, self.valida_ate, self.e_tabela = vigencia_inicio, valida_ate, e_tabela
         self.paginas_falhas = paginas_falhas or []

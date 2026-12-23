@@ -8,7 +8,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from extrator.modelos import Linha, Mudanca, ResultadoArquivo
+from extrator.modelos import Linha, Mudanca, ResultadoArquivo, Revisada
 from extrator.normalizar import chave
 from extrator.normalizar import fornecedor as chave_fornecedor
 
@@ -31,12 +31,18 @@ COLUNAS_NOVAS = [("arquivos", "hash_linhas", "TEXT"), ("versoes", "moeda", "TEXT
 MOTIVO_PESSOA = "conferido pela pessoa"
 
 
-def _aplicar_revisao(r: ResultadoArquivo, revisao: dict[int, Decimal]) -> None:
-    """Põe nas linhas o que a pessoa deixou OK na planilha, com o preço dela."""
+SEM_MOEDA_NA_REVISAO = "há linhas OK sem moeda: preencha a coluna Moeda e aprove de novo; nada gravado"
+
+
+def _aplicar_revisao(r: ResultadoArquivo, revisao: dict[int, Revisada]) -> None:
+    """Põe nas linhas o que a pessoa deixou OK na planilha, com o preço e a moeda dela."""
     for numero, linha in enumerate(r.linhas, start=1):
-        preco = revisao.get(numero)
-        if preco is not None and (linha.status != "OK" or preco != linha.preco):
-            linha.preco, linha.status = preco, "OK"
+        revisada = revisao.get(numero)
+        if revisada is None:
+            continue
+        moeda = revisada.moeda or linha.moeda
+        if linha.status != "OK" or revisada.preco != linha.preco or moeda != linha.moeda:
+            linha.preco, linha.moeda, linha.status = revisada.preco, moeda, "OK"
             if MOTIVO_PESSOA not in linha.motivos:
                 linha.motivos.append(MOTIVO_PESSOA)
 
@@ -136,10 +142,11 @@ class Base:
                                     variacao=variacao, preco_anterior=preco, vigencia_anterior=vigencia))
         return mudancas
 
-    def aprovar(self, sha: str, quando: datetime, revisao: dict[int, Decimal] | None = None) -> ResultadoArquivo:
+    def aprovar(self, sha: str, quando: datetime, revisao: dict[int, Revisada] | None = None) -> ResultadoArquivo:
         """Grava na base o que o arquivo traz de novo ou alterado, só das linhas OK. Idempotente.
 
-        Com `revisao` (Nº da linha → preço, da planilha revisada), valem as linhas que a pessoa deixou OK.
+        Com `revisao` (Nº da linha → preço e moeda, da planilha revisada), valem as linhas que a pessoa
+        deixou OK. Linha OK sem moeda recusa o arquivo inteiro (ValueError), sem gravar nada.
         """
         r = self.buscar(sha=sha)
         if r is None:
@@ -151,6 +158,8 @@ class Base:
         hoje = r.processado_em.date()
         if revisao is not None:
             _aplicar_revisao(r, revisao)
+            if any(linha.moeda is None for n, linha in enumerate(r.linhas, start=1) if n in revisao):
+                raise ValueError(SEM_MOEDA_NA_REVISAO)
         with self.con:
             for numero, linha in enumerate(r.linhas, start=1):
                 if revisao is not None:  # a pessoa decide, inclusive sobre conflito dentro do arquivo

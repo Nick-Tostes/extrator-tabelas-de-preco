@@ -79,14 +79,19 @@ def pdf_agrupado(grupos=AGRUPADO, fornecedor=FORNECEDOR, cnpj=CNPJ, vigencia="01
     return _documento(_topo(fornecedor, cnpj, vigencia) + [Table(dados, style=_GRADE)])
 
 
-def pdf_escaneado(itens=ITENS) -> bytes:
-    """A mesma tabela, mas só como imagem: não há texto para extrair."""
+def pdf_escaneado(itens=ITENS, legenda: str | None = None, escala: float = 1.0) -> bytes:
+    """A mesma tabela, mas só como imagem: não há texto para extrair.
+
+    `legenda` põe um pouco de texto solto na página; `escala` encolhe a figura (lado a lado).
+    """
     with pdfplumber.open(BytesIO(pdf_linhas(itens))) as pdf:
         imagem = pdf.pages[0].to_image(resolution=150).original
     buf = BytesIO()
     largura, altura = A4
     tela = canvas.Canvas(buf, pagesize=A4)
-    tela.drawImage(ImageReader(imagem), 0, 0, width=largura, height=altura)
+    tela.drawImage(ImageReader(imagem), 0, 0, width=largura * escala, height=altura * escala)
+    if legenda:
+        tela.drawString(40, altura - 30, legenda)
     tela.showPage()
     tela.save()
     return buf.getvalue()

@@ -24,6 +24,18 @@ def test_escaneado_vira_imagem():
     assert pagina.imagem_png_b64
 
 
+def test_pouco_texto_com_figura_grande_vira_imagem():
+    pagina = _ler(pdf_escaneado(legenda="MESAS PAG. 244 119 - tabela de bases"))[0]
+    assert pagina.imagem_png_b64
+    assert not pagina.tem_texto  # o texto solto não serve para conferir o que a IA leu na imagem
+
+
+def test_pouco_texto_com_figura_pequena_fica_texto():
+    pagina = _ler(pdf_escaneado(legenda="MESAS PAG. 244 119 - tabela de bases", escala=0.25))[0]
+    assert pagina.imagem_png_b64 is None
+    assert pagina.tem_texto
+
+
 def test_pagina_em_branco_e_marcada():
     assert [p.em_branco for p in _ler(pdf_em_branco(2))] == [True, True]
     assert not _ler(pdf_escaneado())[0].em_branco

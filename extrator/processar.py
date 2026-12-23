@@ -19,7 +19,7 @@ from extrator.conferencia import MOTIVO_INSTRUCAO, cobertura, conferir, deduplic
 from extrator.ia import LinhaIA, ResultadoIA, custo_usd
 from extrator.leitura import ler_paginas
 from extrator.mapa import Mapa, Quebra, aplicar, assinatura, mesmas_linhas
-from extrator.modelos import Linha, Pagina, ResultadoArquivo
+from extrator.modelos import Linha, Pagina, ResultadoArquivo, Revisada
 from extrator.normalizar import fornecedor as chave_fornecedor
 from extrator.normalizar import (Formato, cnpj_confirmado, converter_periodo, converter_preco, data_confirmada,
                                  detectar_formato, detectar_moeda, encontrar_validade, encontrar_vigencia, texto)
@@ -29,6 +29,8 @@ MOTIVO_DISCORDA = "mapa e IA discordam nesta linha"
 MOTIVO_ERRATA = "preço corrigido por errata"
 MOTIVO_FORA_DE_CONTEXTO = "página marcada como fora de contexto"
 MOTIVO_NAO_E_TABELA = "o documento pode não ser uma tabela de preços de fornecedor"
+MOTIVO_SEM_MOEDA = "moeda não identificada no documento"
+ALERTA_SEM_MOEDA = "moeda não identificada: preencha a coluna Moeda antes de aprovar"
 RECUSA_NAO_E_TABELA = "Este arquivo não parece ser uma tabela de preços de fornecedor."
 RECUSA_SEM_PRECOS = "Não encontrei preços neste arquivo."
 RECUSA_SERVICO = "Este arquivo parece ser uma tabela de frete ou de serviço, não de produtos."
@@ -226,10 +228,12 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
         r.alertas.append("vigência não encontrada no PDF; coluna Vigência em branco")
     fim = _data(ext.valida_ate, documento, encontrar_validade(documento), bool(com_imagem), "validade", r.alertas,
                 fim=True)
-    # o sinal no texto vale mais; sem ele, a moeda que a IA indicar (imagem, país do fornecedor); senão, BRL
+    # o sinal no texto vale mais; sem ele, a moeda que a IA indicar (imagem, país do fornecedor); senão, a pessoa diz
     no_texto = detectar_moeda([p.texto for p in paginas])
-    moeda = no_texto or ext.moeda or "BRL"
-    if moeda != "BRL":
+    moeda = no_texto or ext.moeda
+    if moeda is None:
+        r.alertas.append(ALERTA_SEM_MOEDA)
+    elif moeda != "BRL":
         origem = "" if no_texto else " (indicada pela IA, sem sinal de moeda no texto)"
         r.alertas.append(f"preços em {moeda}{origem}: a planilha não converte moeda")
     fornecedor = ext.fornecedor.strip()
@@ -251,6 +255,8 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
             linha.marcar(f"documento inconsistente: {l.inconsistencia.strip()}")
         if l.pagina in ext.fora_de_contexto:
             linha.marcar(MOTIVO_FORA_DE_CONTEXTO)
+        if moeda is None:
+            linha.marcar(MOTIVO_SEM_MOEDA)
         if not ext.e_tabela:
             linha.marcar(MOTIVO_NAO_E_TABELA)
         linhas.append(linha)
@@ -262,7 +268,7 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
             linha.marcar(vencida)
         r.alertas.append(vencida)
     numeros = {p.numero for p in paginas}
-    r.alertas.extend(f"página {n} não traz tabela de preços do fornecedor"
+    r.alertas.extend(f"página {n} não foi lida como tabela de preços: confira se há preços nela"
                      for n in sorted(set(ext.fora_de_contexto)) if n in numeros)
     r.alertas.extend(f"página {n} tem texto com cara de instrução"
                      for n in sorted(set(ext.com_instrucao)) if n in numeros)
@@ -353,7 +359,7 @@ def processar_arquivo(nome: str, dados: bytes, ctx: Contexto, agora: datetime | 
 
 
 def aprovar(sha: str, ctx: Contexto, agora: datetime | None = None,
-            revisao: dict[int, Decimal] | None = None) -> ResultadoArquivo:
+            revisao: dict[int, Revisada] | None = None) -> ResultadoArquivo:
     """A pessoa conferiu: grava na base e conta para o aprendizado do mapa."""
     r = ctx.base.aprovar(sha, agora or _agora(), revisao)
     ctx.mapas.aprovar(sha)

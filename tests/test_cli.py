@@ -53,3 +53,26 @@ def test_aprovar_pela_planilha_revisada(tmp_path, monkeypatch, capsys):
     assert "outra.pdf: não está na planilha revisada; nada gravado" in out
     assert len(base.vigentes()) == 3
     base.fechar()
+
+
+def test_aprovar_sem_moeda_avisa_e_nao_grava(tmp_path, monkeypatch, capsys):
+    from openpyxl import load_workbook
+    pdf = tmp_path / "tabela.pdf"
+    pdf.write_bytes(pdf_linhas(simbolo=""))
+    base = Base(tmp_path / "b.sqlite")
+    ctx = Contexto(base, MapaStore(tmp_path / "m"), IAFalsa(FORNECEDOR, linhas_ia(ITENS), cnpj=CNPJ, moeda=None))
+    monkeypatch.setattr(cli, "_contexto", lambda com_ia=True: ctx)
+    monkeypatch.chdir(tmp_path)
+    saida = tmp_path / "p.xlsx"
+    cli.main(["processar", str(pdf), "--saida", str(saida)])
+    wb = load_workbook(saida)
+    ws = wb["Preços"]
+    status = [c.value for c in ws[1]].index("Status") + 1
+    for linha in range(2, ws.max_row + 1):
+        ws.cell(row=linha, column=status).value = "OK"  # a pessoa aprovou sem preencher a moeda
+    wb.save(saida)
+    capsys.readouterr()
+    cli.main(["aprovar", str(pdf), "--planilha", str(saida)])
+    assert "preencha a coluna Moeda" in capsys.readouterr().out
+    assert base.vigentes() == []
+    base.fechar()
