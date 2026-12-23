@@ -21,7 +21,7 @@ def test_texto_vazio():
 
 
 def test_fornecedor_por_cnpj():
-    assert n.fornecedor("Qualquer nome", "12.345.678/0001-90") == "12345678000190"
+    assert n.fornecedor("Qualquer nome", "12.345.678/0001-95") == "12345678000195"
 
 
 def test_fornecedor_sem_sufixo_societario():
@@ -109,8 +109,15 @@ def test_data_confirmada_so_se_estiver_no_texto():
 
 
 def test_cnpj_confirmado_so_se_estiver_no_texto():
-    paginas = [Pagina(numero=1, texto="Madeiras Silva CNPJ 12.345.678/0001-90")]
-    assert n.cnpj_confirmado("12.345.678/0001-90", paginas) == "12345678000190"
-    assert n.cnpj_confirmado("11.222.333/0001-44", paginas) is None
+    paginas = [Pagina(numero=1, texto="Madeiras Silva CNPJ 12.345.678/0001-95")]
+    assert n.cnpj_confirmado("12.345.678/0001-95", paginas) == "12345678000195"
+    assert n.cnpj_confirmado("11.222.333/0001-81", paginas) is None
     assert n.cnpj_confirmado("12.345", paginas) is None
     assert n.cnpj_confirmado(None, paginas) is None
+
+
+def test_cnpj_com_digito_verificador_errado_nao_vale():
+    paginas = [Pagina(numero=1, texto="Fornecedor A CNPJ 00.000.000/0001-00 · Fornecedor B 12.345.678/0001-90")]
+    assert n.cnpj_confirmado("00.000.000/0001-00", paginas) is None
+    assert n.cnpj_confirmado("12.345.678/0001-90", paginas) is None
+    assert n.cnpj_confirmado("11.222.333/0001-81", [Pagina(numero=1, texto="CNPJ 11.222.333/0001-81")]) == "11222333000181"

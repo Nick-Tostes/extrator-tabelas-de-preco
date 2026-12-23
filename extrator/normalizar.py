@@ -38,10 +38,20 @@ def fornecedor(nome: str | None, cnpj: str | None = None) -> str:
     return " ".join(palavras)
 
 
+def _cnpj_valido(digitos: str) -> bool:
+    """Dígitos verificadores do CNPJ (módulo 11). Pega "00.000.000/0001-00" e CNPJ de exemplo."""
+    def dv(base: str) -> str:
+        pesos = range(len(base) - 7, 1, -1)
+        soma = sum(int(d) * p for d, p in zip(base, [*pesos, *range(9, 1, -1)]))
+        resto = soma % 11
+        return "0" if resto < 2 else str(11 - resto)
+    return len(set(digitos)) > 1 and digitos[12] == dv(digitos[:12]) and digitos[13] == dv(digitos[:13])
+
+
 def cnpj_confirmado(cnpj: str | None, paginas) -> str | None:
-    """Os 14 dígitos do CNPJ, só se aparecerem no texto das páginas. Senão, None."""
+    """Os 14 dígitos do CNPJ, só se forem válidos e aparecerem no texto das páginas. Senão, None."""
     digitos = re.sub(r"\D", "", cnpj or "")
-    if len(digitos) != 14:
+    if len(digitos) != 14 or not _cnpj_valido(digitos):
         return None
     return digitos if digitos in re.sub(r"\D", "", " ".join(p.texto for p in paginas)) else None
 

@@ -13,7 +13,7 @@ from reportlab.pdfgen import canvas
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 FORNECEDOR = "Madeiras Silva Ltda"
-CNPJ = "12.345.678/0001-90"
+CNPJ = "12.345.678/0001-95"
 CABECALHO = ["Código", "Produto", "Variação", "Unidade", "Preço"]
 ITENS = [
     ("MS-1001", "Painel MDF Branco", "15 mm", "chapa", Decimal("189.90")),

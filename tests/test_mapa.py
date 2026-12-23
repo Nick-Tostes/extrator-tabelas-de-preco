@@ -6,12 +6,12 @@ from extrator.mapa import Mapa, Quebra, aplicar, mesmas_linhas, reconhece
 from extrator.modelos import Pagina
 
 CAB = ["Código", "Produto", "Variação", "Unidade", "Preço"]
-MAPA = Mapa(id="m1", fornecedor="Madeiras Silva", cnpj="12.345.678/0001-90", estrategia="linhas",
+MAPA = Mapa(id="m1", fornecedor="Madeiras Silva", cnpj="12.345.678/0001-95", estrategia="linhas",
             cabecalho=CAB, modo="linhas", col_produto="Produto", col_preco="Preço", col_codigo="Código",
             col_variacao="Variação", col_unidade="Unidade")
 
 
-def _pagina(linhas, numero=1, topo="Madeiras Silva Ltda CNPJ 12.345.678/0001-90"):
+def _pagina(linhas, numero=1, topo="Madeiras Silva Ltda CNPJ 12.345.678/0001-95"):
     tabela = [CAB] + linhas
     texto = topo + "\n" + "\n".join("  ".join(linha) for linha in tabela)
     return Pagina(numero=numero, texto=texto, tabelas_linhas=[tabela])

@@ -129,7 +129,8 @@ def escrever_planilha(caminho: Path, resultados: list[ResultadoArquivo]) -> None
     ws = wb.active
     ws.title = "Preços"
     _precos(ws, [linha for r in resultados for linha in r.linhas])
-    mudancas = [_mudanca(m) for r in resultados for m in r.mudancas if m.classificacao != "igual"]
+    # Arquivo repetido devolve o resultado anterior: as mudanças dele já foram para a base.
+    mudancas = [_mudanca(m) for r in resultados if not r.repetido for m in r.mudancas if m.classificacao != "igual"]
     _escrever(wb.create_sheet("Mudanças"), "Mudancas", COLUNAS_MUDANCAS, mudancas,
               {6: FORMATO_PRECO, 7: FORMATO_PRECO, 8: FORMATO_PCT, 9: FORMATO_DATA, 10: FORMATO_DATA})
     _escrever(wb.create_sheet("Resumo"), "Resumo", COLUNAS_RESUMO, [_resumo(r) for r in resultados],

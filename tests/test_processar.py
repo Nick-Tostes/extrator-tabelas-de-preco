@@ -136,7 +136,7 @@ def _sha(dados):
 
 
 def test_cnpj_inventado_pela_ia_nao_e_usado(ctx):
-    ctx.ia.cnpj = "11.222.333/0001-44"
+    ctx.ia.cnpj = "11.222.333/0001-81"
     r = _rodar(ctx, ITENS, "a.pdf")
     assert r.cnpj is None and all(l.cnpj is None for l in r.linhas)
     assert r.fornecedor_chave == chave_fornecedor(FORNECEDOR)

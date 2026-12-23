@@ -78,7 +78,7 @@ def test_cobertura_ignora_numero_que_faz_parte_da_variacao():
 # Página como o pdfplumber devolve em layout: cabeçalho com CNPJ e data, tabela em linhas.
 TABELA = Pagina(numero=1, texto="""                             Madeiras    Silva Ltda
 
-           CNPJ 12.345.678/0001-90
+           CNPJ 12.345.678/0001-95
            Tabela válida a partir de 01/12/2026
 
                     Código Produto       Variação Unidade Preço
@@ -123,7 +123,7 @@ def test_codigo_de_outra_linha_impede_ancoragem():
 
 
 def test_data_cnpj_e_codigo_nao_valem_como_preco():
-    pagina = Pagina(numero=1, texto="Cola PVA Item X Item Y  MS-1001  CNPJ 12.345.678/0001-90  em 01/12/2026")
+    pagina = Pagina(numero=1, texto="Cola PVA Item X Item Y  MS-1001  CNPJ 12.345.678/0001-95  em 01/12/2026")
     linhas = [_linha(produto="Cola PVA", preco="90", preco_texto="90"),
               _linha(produto="Item X", preco="12", preco_texto="12"),
               _linha(produto="Item Y", preco="1001", preco_texto="1001")]

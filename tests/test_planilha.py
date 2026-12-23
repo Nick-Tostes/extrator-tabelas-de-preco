@@ -88,3 +88,9 @@ def test_caractere_de_controle_e_removido(tmp_path):
                                             linhas=[_linha("Cola\x01PVA")],
                                             processado_em=datetime(2026, 12, 22, 10, 0))])["Preços"]
     assert ws["C2"].value == "ColaPVA"
+
+
+def test_arquivo_repetido_nao_repete_as_mudancas(tmp_path):
+    repetido = _resultado().model_copy(update={"repetido": True})
+    ws = _abrir(tmp_path, [_resultado(), repetido])["Mudanças"]
+    assert ws.max_row == 2

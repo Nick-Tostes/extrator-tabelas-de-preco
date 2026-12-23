@@ -119,9 +119,9 @@ def test_aprovar_nao_grava_linha_para_conferir(base):
 
 def test_resolver_fornecedor_une_cnpj_e_nome(base):
     _aprovado(base, [_linha()], "s1")
-    assert base.resolver_fornecedor("Madeiras Silva Ltda", "12.345.678/0001-90") == FORN
+    assert base.resolver_fornecedor("Madeiras Silva Ltda", "12.345.678/0001-95") == FORN
     assert base.resolver_fornecedor("Outra Ltda", None) == "outra"
-    assert base.resolver_fornecedor("Outra Ltda", "11.222.333/0001-44") == "11222333000144"
+    assert base.resolver_fornecedor("Outra Ltda", "11.222.333/0001-81") == "11222333000181"
 
 
 def test_aprovar_resolve_o_fornecedor_na_hora_da_aprovacao(base):
@@ -130,7 +130,7 @@ def test_aprovar_resolve_o_fornecedor_na_hora_da_aprovacao(base):
     b.fornecedor_chave = FORN
     base.registrar(b)
     a = _resultado([_linha()], "sa")
-    a.cnpj, a.fornecedor_chave = "12.345.678/0001-90", "12345678000190"
+    a.cnpj, a.fornecedor_chave = "12.345.678/0001-95", "12345678000195"
     base.registrar(a)
     base.aprovar("sa", QUANDO)
     base.aprovar("sb", QUANDO)
