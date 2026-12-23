@@ -117,6 +117,42 @@ def _no_cabecalho(parte: re.Pattern, linhas: list[str], precos: list[list], i: i
     return False
 
 
+def _celulas_rotuladas(linha: str, rotulos: set[re.Pattern]) -> list[tuple[int, str]] | None:
+    """Colunas de um cabeçalho com um espaço só entre elas ("1,50 × 2,00 2,00 × 2,50"): cada rótulo de
+    variação conhecido é uma coluna, e o texto que sobra entre eles também. None com menos de 2 rótulos."""
+    achados = sorted((m for r in rotulos for m in r.finditer(linha)), key=lambda m: (m.start(), -m.end()))
+    escolhidos, fim = [], -1
+    for m in achados:
+        if m.start() >= fim:
+            escolhidos.append(m)
+            fim = m.end()
+    if len(escolhidos) < 2:
+        return None
+    celulas, pos = [], 0
+    for m in [*escolhidos, None]:
+        trecho = linha[pos:m.start() if m else len(linha)]
+        celulas += [(pos + c.start(), c.group(0)) for c in _CELULA.finditer(trecho)]
+        if m:
+            celulas.append((m.start(), m.group(0)))
+            pos = m.end()
+    return celulas
+
+
+def _nos_rotulos(parte: re.Pattern, linhas: list[str], precos: list[list], i: int, k: int,
+                 rotulos: set[re.Pattern]) -> bool:
+    """Como `_no_cabecalho`, no cabeçalho mais próximo acima com rótulos colados; só confirma quando ele
+    tem tantas colunas quanto a linha tem preços."""
+    for j in range(i - 1, -1, -1):
+        celulas = _celulas_rotuladas(linhas[j], rotulos)
+        if celulas is None:
+            continue
+        if len(celulas) != len(precos[i]):
+            return False
+        inicio, rotulo = celulas[k]
+        return parte.fullmatch(rotulo) is not None and precos[i][k][1] + 3 >= inicio
+    return False
+
+
 def _palavras(linhas: list[str], precos: list[list], i: int) -> set[str]:
     """Palavras da linha i e do título logo acima (linha com texto e sem preço), como no produto agrupado."""
     palavras = set(re.findall(r"[a-z]+", linhas[i]))
@@ -181,7 +217,7 @@ def _no_cartao(linha: Linha, partes: list[re.Pattern], linhas: list[str], precos
 
 
 def _ancorada(linha: Linha, linhas: list[str], precos: list[list], codigos: dict[str, re.Pattern],
-              posicoes: list[list[tuple[int, str]]]) -> bool:
+              posicoes: list[list[tuple[int, str]]], rotulos: set[re.Pattern]) -> bool:
     proprio = texto(linha.codigo)
     outros = [p for c, p in codigos.items() if c != proprio]
     # Sem código, todas as palavras do produto: "Painel MDF Branco" não se confirma na linha do "Painel MDF Cru".
@@ -200,7 +236,7 @@ def _ancorada(linha: Linha, linhas: list[str], precos: list[list], codigos: dict
             continue
         for k, (_, _, valor) in enumerate(precos[i]):
             if valor == linha.preco and all(p.search(atual) or _no_cabecalho(p, linhas, precos, i, k)
-                                            for p in partes):
+                                            or _nos_rotulos(p, linhas, precos, i, k, rotulos) for p in partes):
                 return True
     return False
 
@@ -226,6 +262,9 @@ def conferir(linhas: list[Linha], paginas: list[Pagina], formato: Formato, forn_
     precos_linhas = {n: [_precos(t, formato, set(codigos)) for t in ts] for n, ts in texto_linhas.items()}
     posicoes = {n: [_codigos_na_linha(t, codigos) for t in ts] for n, ts in texto_linhas.items()}
     suspeitas = {p.numero for p in paginas if tem_instrucao(p.texto)}
+    rotulos = defaultdict(set)  # partes das variações da página: os rótulos que um cabeçalho pode ter
+    for linha in linhas:
+        rotulos[linha.pagina].update(filter(None, map(_padrao, SEPARADOR_PARTES.split(linha.variacao or ""))))
     precos = defaultdict(set)
     for linha in linhas:
         precos[chave(forn_chave, linha.codigo, linha.produto, linha.variacao)].add(linha.preco)
@@ -246,7 +285,8 @@ def conferir(linhas: list[Linha], paginas: list[Pagina], formato: Formato, forn_
             da_pagina = precos_linhas[linha.pagina]
             if not any(v == linha.preco for p in da_pagina for _, _, v in p):
                 linha.marcar(f"preço não encontrado no texto da página {linha.pagina}")
-            elif not _ancorada(linha, texto_linhas[linha.pagina], da_pagina, codigos, posicoes[linha.pagina]):
+            elif not _ancorada(linha, texto_linhas[linha.pagina], da_pagina, codigos, posicoes[linha.pagina],
+                               rotulos[linha.pagina]):
                 linha.marcar(f"preço não confirmado na mesma linha do item na página {linha.pagina}")
         if not texto(linha.produto):
             linha.marcar("produto não identificado")

@@ -36,8 +36,10 @@ def test_chave_por_codigo_e_por_produto():
 
 
 def test_chave_ignora_o_separador_e_a_ordem_das_partes_da_variacao():
-    formas = ["2 lugares, Grade 1", "2 lugares · Grade 1", "2 lugares / Grade 1", "Grade 1 | 2 lugares"]
+    formas = ["2 lugares, Grade 1", "2 lugares · Grade 1", "2 lugares / Grade 1", "Grade 1 | 2 lugares",
+              "2 lugares - Grade 1", "2 lugares – Grade 1"]
     assert len({n.chave("f", "A1", "Sofá", v) for v in formas}) == 1
+    assert n.chave("f", "A1", "Espuma", "D-33") != n.chave("f", "A1", "Espuma", "D 33")
     assert n.chave("f", "A1", "Sofá", "2 lugares, Grade 1") != n.chave("f", "A1", "Sofá", "2 lugares, Grade 2")
 
 
@@ -127,3 +129,34 @@ def test_cnpj_com_digito_verificador_errado_nao_vale():
     assert n.cnpj_confirmado("00.000.000/0001-00", paginas) is None
     assert n.cnpj_confirmado("12.345.678/0001-90", paginas) is None
     assert n.cnpj_confirmado("11.222.333/0001-81", [Pagina(numero=1, texto="CNPJ 11.222.333/0001-81")]) == "11222333000181"
+
+
+def test_periodo_mes_e_semestre():
+    assert n.converter_periodo("Janeiro/2027") == date(2027, 1, 1)
+    assert n.converter_periodo("março de 2027") == date(2027, 3, 1)
+    assert n.converter_periodo("FEV/2027") == date(2027, 2, 1)
+    assert n.converter_periodo("1º semestre de 2027") == date(2027, 1, 1)
+    assert n.converter_periodo("2o semestre 2027") == date(2027, 7, 1)
+    assert n.converter_periodo("fevereiro/2027", fim=True) == date(2027, 2, 28)
+    assert n.converter_periodo("1º semestre de 2027", fim=True) == date(2027, 6, 30)
+    assert n.converter_periodo("2º semestre de 2027", fim=True) == date(2027, 12, 31)
+    assert n.converter_periodo("05/01/2027") == date(2027, 1, 5)
+    assert n.converter_periodo("Mármore 2027") is None
+    assert n.converter_periodo(None) is None
+
+
+def test_vigencia_por_periodo_no_rotulo_ou_no_topo():
+    assert n.encontrar_vigencia("Vigência: janeiro/2027") == date(2027, 1, 1)
+    assert n.encontrar_vigencia("TAPETES\nLista de preços\n1º semestre de 2027\nItem 1.260") == date(2027, 1, 1)
+    assert n.encontrar_vigencia("TABELA DE PREÇOS - JANEIRO/2027") == date(2027, 1, 1)
+    assert n.encontrar_vigencia("Tabela válida até junho/2027") is None
+    longe = "\n".join(f"linha {i}" for i in range(12)) + "\nlançamentos de março/2027"
+    assert n.encontrar_vigencia(longe) is None
+    assert n.encontrar_validade("Tabela válida até junho/2027") == date(2027, 6, 30)
+
+
+def test_periodo_confirmado_pelo_valor_no_texto():
+    assert n.data_confirmada("Janeiro/2027", "Tabela de janeiro de 2027") == date(2027, 1, 1)
+    assert n.data_confirmada("1º semestre de 2027", "lista do 1o semestre de 2027") == date(2027, 1, 1)
+    assert n.data_confirmada("fevereiro/2027", "Tabela de janeiro de 2027") is None
+    assert n.data_confirmada("junho/2027", "válida até junho/2027", fim=True) == date(2027, 6, 30)

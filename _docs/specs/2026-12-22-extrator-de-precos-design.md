@@ -121,14 +121,16 @@ documento, porque isso cobra texto **e** imagem de cada página.
   datas da IA só valem se aparecem no texto.
 - **Qual preço:** com e sem imposto, o sem imposto; promoção "de X por Y", o Y em
   `preco_texto`, o X em `preco_normal_texto`, a data de fim em `promocao_ate` e "De X" em
-  observação; errata, o valor corrigido, e a linha vai para CONFERIR. Item sob consulta,
+  observação (o código acrescenta "promoção até <fim>"); errata, o valor corrigido, e a linha vai para CONFERIR. Item sob consulta,
   esgotado, cancelado ou com preço zero **vira linha**, com a condição em observação, e vai
   para CONFERIR. Preço que o fornecedor não pratica (referência, mercado, concorrente,
   consumidor) não vira linha.
-- **Datas.** A data da IA vale se está no texto. Se não está, vale a que o código achar. Se o
-  documento tem página de imagem, vale a data lida pela IA, com alerta "vigência lida de imagem
-  (dd/mm/aaaa): confira" (o mesmo para a validade). Sem nenhuma, vale a data do processamento,
-  com alerta "vigência não encontrada no PDF; usada a data do processamento (dd/mm/aaaa)".
+- **Datas.** Valem dd/mm/aaaa, mês ("janeiro/2027", "jan de 2027") e semestre ("1º semestre de
+  2027"): o início é o primeiro dia do período, o fim é o último. A data da IA vale se a mesma
+  data ou período está no texto. Se não está, vale a que o código achar. Se o documento tem
+  página de imagem, vale a data lida pela IA, com alerta "vigência lida de imagem (dd/mm/aaaa):
+  confira" (o mesmo para a validade). Sem nenhuma, a coluna Vigência fica em branco, a linha
+  segue OK e o Resumo avisa "vigência não encontrada no PDF; coluna Vigência em branco".
 - **A IA não escreve o mapa.** O código o deduz comparando a resposta da IA com as tabelas
   que o `pdfplumber` encontrou no PDF (seção 8). A resposta fica menor, e nada que a IA
   produz vira configuração.
@@ -169,7 +171,10 @@ parte de data, CNPJ ou código. Depois:
   palavras do produto (na linha ou no título do grupo logo acima);
 - **em matriz:** cada parte da variação ("2 lugares, Grade 1") está na linha ou é a coluna do
   cabeçalho que corresponde à posição do preço, contada da direita. Célula vazia ("—", "×",
-  "sob consulta") conta como coluna. Cabeçalho é a linha mais próxima acima sem preço de dado;
+  "sob consulta") conta como coluna. Cabeçalho é a linha mais próxima acima sem preço de dado.
+  Quando o cabeçalho tem um espaço só entre as colunas ("1,50 × 2,00 2,00 × 2,50"), as colunas
+  são os rótulos de variação da página achados nele, mais o texto que sobra entre eles; só
+  confirma se há tantas colunas quanto preços na linha;
 - **em cartões:** o código está no título do cartão, na linha mais próxima acima e na mesma
   coluna; a variação fica na linha do preço, só com pontilhado entre as duas, ou no título.
   Códigos com cara de código achados no texto também contam, mesmo que a IA não os devolva,
@@ -207,7 +212,8 @@ Mapa:
 ```
 
 A vigência não faz parte do mapa: o código a procura no texto ("válida a partir de",
-"vigência", "validade" seguidos de uma data), qualquer que seja o caminho.
+"vigência", "validade" seguidos de uma data ou período, ou um mês ou semestre sozinho nas 8
+primeiras linhas da primeira página), qualquer que seja o caminho.
 
 **Dedução.** Para cada tabela que o `pdfplumber` encontrou (pelas linhas desenhadas e pelo
 alinhamento do texto), o código testa as primeiras linhas como cabeçalho:
@@ -217,7 +223,9 @@ alinhamento do texto), o código testa as primeiras linhas como cabeçalho:
 
 No modo matriz, as colunas de preço são as que têm como rótulo uma variação da IA. Cada
 candidato é aplicado ao PDF inteiro, e o primeiro que reproduz exatamente as linhas da IA
-vira o mapa. Se nenhum reproduz, o layout fica "não aprendido".
+vira o mapa. Se nenhum reproduz, o Resumo diz "não aprendido: layout não reproduzido"; com
+página de imagem, "não aprendido: página sem texto". Um mapa promovido que não roda porque
+o arquivo tem página de imagem aparece como "promovido, não usado: página sem texto".
 
 **Reconhecimento.** Um mapa vale para o documento quando a âncora e todos os rótulos de
 cabeçalho aparecem no texto normalizado (minúsculas, sem acento, espaços colapsados). Se
@@ -277,8 +285,9 @@ texto), senão pelo nome sem sufixo societário (Ltda, ME, S.A., EIRELI). Se um 
 existe na base pelo nome e chega com CNPJ, ou o contrário, é resolvido para o mesmo
 fornecedor, na hora de processar e de novo na hora de aprovar. Produto e variação são normalizados de forma
 conservadora: minúsculas, sem acento, espaços colapsados e `15 mm` igual a `15mm`; as partes de
-uma variação composta valem em qualquer ordem e com qualquer separador ("2 lugares, Grade 1" e
-"Grade 1 · 2 lugares" são o mesmo item). Nada além
+uma variação composta valem em qualquer ordem e com qualquer separador ("2 lugares, Grade 1",
+"Grade 1 · 2 lugares" e "2 lugares - Grade 1" são o mesmo item; o hífen só separa com espaço dos
+dois lados, e "D-33" continua uma parte só). Nada além
 disso, porque juntar dois itens diferentes é pior que separar dois iguais.
 
 | Classificação | Quando | Ao aprovar |
@@ -289,7 +298,8 @@ disso, porque juntar dois itens diferentes é pior que separar dois iguais.
 | **conflito** | Mesma chave, preço diferente, vigência igual ou mais antiga | A linha vira CONFERIR e não é gravada |
 | **sumiu** | Item do fornecedor na base que não veio neste arquivo | Nada é gravado; aviso no Resumo |
 
-- **Vigência:** quando o PDF não traz, vale a data do processamento, com alerta (seção 6).
+- **Vigência:** quando o PDF não traz, a planilha deixa em branco e a base grava a data da
+  aprovação, com alerta (seção 6).
 - **Aprovar pela planilha revisada:** a pessoa corrige o preço de uma linha em CONFERIR, troca
   o Status para OK e roda `aprovar <pdf> --planilha <revisada.xlsx>`. Entram só as linhas que
   ela deixou OK, com o preço dela, e a linha ganha o motivo "conferido pela pessoa". O vínculo

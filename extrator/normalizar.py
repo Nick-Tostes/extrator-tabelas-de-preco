@@ -1,5 +1,6 @@
 """Normalização de texto, preço e data. Só regras fixas, sem IA."""
 
+import calendar
 import re
 import unicodedata
 from datetime import date
@@ -12,8 +13,18 @@ _TOKEN = re.compile(r"\d[\d.,]*\d|\d")
 _UNIDADE = re.compile(r"(\d) (mm|cm|m|m2|m3|kg|g|l|ml|un|pc)\b")
 _SUFIXOS = {"ltda", "me", "epp", "eireli", "sa"}
 _DATA = re.compile(r"(\d{2})/(\d{2})/(\d{4})")
-_INICIO = re.compile(r"(a partir de|vigencia|vigente desde)(?:(?!\bate\b)\D){0,30}(\d{2}/\d{2}/\d{4})")
-_FIM = re.compile(r"(valid[ao]s? ate|validade|vence em)\D{0,30}(\d{2}/\d{2}/\d{4})")
+_MESES = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro",
+          "novembro", "dezembro"]
+_MES = "|".join(_MESES + [m[:3] for m in _MESES])
+# Em texto normalizado: "janeiro/2027", "jan de 2027", "1o semestre de 2027" ("1º" vira "1o").
+_PERIODO = re.compile(r"(?<![a-z0-9])(?:(" + _MES + r")\s*(?:/|de)\s*|([12])\s*[o°]?\s*semestre\s*(?:de\s*)?)"
+                      r"(\d{4})(?!\d)")
+_QUANDO = (r"(\d{2}/\d{2}/\d{4}|(?<![a-z0-9])(?:(?:" + _MES + r")\s*(?:/|de)\s*|[12]\s*[o°]?\s*semestre\s*"
+           r"(?:de\s*)?)\d{4}(?!\d))")
+_INICIO = re.compile(r"(a partir de|vigencia|vigente desde)(?:(?!\bate\b)\D){0,30}?" + _QUANDO)
+_FIM = re.compile(r"(valid[ao]s? ate|validade|vence em)\D{0,30}?" + _QUANDO)
+_ROTULO_FIM = re.compile(r"\b(ate|validade|vence)\b")
+LINHAS_DO_TOPO = 8
 
 
 def texto(valor: str | None) -> str:
@@ -56,7 +67,8 @@ def cnpj_confirmado(cnpj: str | None, paginas) -> str | None:
     return digitos if digitos in re.sub(r"\D", "", " ".join(p.texto for p in paginas)) else None
 
 
-SEPARADOR_PARTES = re.compile(r"\s*[/·|;]\s*|,\s+")  # "2 lugares, Grade 1", "2 lugares · Grade 1"...
+# "2 lugares, Grade 1", "2 lugares · Grade 1", "2 lugares - Grade 1"... O hífen só com espaço: "D-33" é uma parte.
+SEPARADOR_PARTES = re.compile(r"\s*[/·|;]\s*|,\s+|\s+[-–—]\s+")
 
 
 def _variacao(variacao: str | None) -> str:
@@ -141,19 +153,48 @@ def converter_data(bruto: str | None) -> date | None:
         return None
 
 
+def converter_periodo(bruto: str | None, fim: bool = False) -> date | None:
+    """Data dd/mm/aaaa, ou mês e semestre: o primeiro dia, ou o último quando `fim`."""
+    if bruto and _DATA.search(bruto):
+        return converter_data(bruto)
+    m = _PERIODO.search(texto(bruto))
+    if not m:
+        return None
+    nome, semestre, ano = m.group(1), m.group(2), int(m.group(3))
+    if nome:
+        mes = next(i for i, n in enumerate(_MESES, 1) if n.startswith(nome))
+        return date(ano, mes, calendar.monthrange(ano, mes)[1] if fim else 1)
+    if semestre == "1":
+        return date(ano, 6, 30) if fim else date(ano, 1, 1)
+    return date(ano, 12, 31) if fim else date(ano, 7, 1)
+
+
 def encontrar_vigencia(texto_documento: str) -> date | None:
-    """Início da vigência: data depois de 'a partir de', 'vigência' ou 'vigente desde'."""
+    """Início da vigência: data ou período depois de 'a partir de', 'vigência' ou 'vigente desde';
+    senão, mês ou semestre sozinho no topo da primeira página ("Tabela de preços - janeiro/2027")."""
     m = _INICIO.search(texto(texto_documento))
-    return converter_data(m.group(2)) if m else None
+    if m:
+        return converter_periodo(m.group(2))
+    topo = [t for t in map(texto, texto_documento.splitlines()) if t][:LINHAS_DO_TOPO]
+    for linha in topo:
+        for p in _PERIODO.finditer(linha):
+            if not _ROTULO_FIM.search(linha[:p.start()]):
+                return converter_periodo(p.group(0))
+    return None
 
 
 def encontrar_validade(texto_documento: str) -> date | None:
-    """Fim da validade: data depois de 'válida até', 'validade' ou 'vence em'."""
+    """Fim da validade: data ou período depois de 'válida até', 'validade' ou 'vence em'."""
     m = _FIM.search(texto(texto_documento))
-    return converter_data(m.group(2)) if m else None
+    return converter_periodo(m.group(2), fim=True) if m else None
 
 
-def data_confirmada(bruto: str | None, texto_documento: str) -> date | None:
-    """A data dd/mm/aaaa de `bruto`, só se ela estiver escrita no texto do documento."""
+def data_confirmada(bruto: str | None, texto_documento: str, fim: bool = False) -> date | None:
+    """A data de `bruto`, só se ela estiver escrita no texto do documento; mês e semestre valem pelo
+    período ("Janeiro/2027" se confirma com "janeiro de 2027")."""
     m = _DATA.search(bruto or "")
-    return converter_data(m.group(0)) if m and m.group(0) in texto_documento else None
+    if m:
+        return converter_data(m.group(0)) if m.group(0) in texto_documento else None
+    valor = converter_periodo(bruto, fim)
+    no_texto = {converter_periodo(p.group(0), fim) for p in _PERIODO.finditer(texto(texto_documento))}
+    return valor if valor is not None and valor in no_texto else None

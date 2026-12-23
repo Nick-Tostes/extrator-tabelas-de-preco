@@ -19,7 +19,7 @@ from extrator.ia import LinhaIA, ResultadoIA, custo_usd
 from extrator.leitura import ler_paginas
 from extrator.mapa import Mapa, Quebra, aplicar, assinatura, mesmas_linhas
 from extrator.modelos import Linha, Pagina, ResultadoArquivo
-from extrator.normalizar import (Formato, cnpj_confirmado, converter_data, converter_preco, data_confirmada,
+from extrator.normalizar import (Formato, cnpj_confirmado, converter_periodo, converter_preco, data_confirmada,
                                  detectar_formato, encontrar_validade, encontrar_vigencia, texto)
 from extrator.portao import Recusado, nome_seguro, validar
 
@@ -149,6 +149,7 @@ def _extrair(paginas: list[Pagina], formato: Formato, ctx: Contexto, r: Resultad
                          parcial=bool(res.paginas_falhas),
                          e_tabela=res.e_tabela)
     if promovido_sem_texto:  # o mapa fica intacto: só roda com texto em todas as páginas
+        r.estado_mapa = "promovido, não usado: página sem texto"
         return extracao
     if mapa is not None:  # em experiência: IA e mapa rodam juntos
         try:
@@ -168,21 +169,26 @@ def _extrair(paginas: list[Pagina], formato: Formato, ctx: Contexto, r: Resultad
     if novo is not None:
         ctx.mapas.salvar(novo)
         r.mapa_id, r.estado_mapa = novo.id, "novo"
+    elif not all(p.tem_texto for p in paginas):
+        r.estado_mapa = "não aprendido: página sem texto"
     else:
-        r.estado_mapa = "não aprendido"
+        r.estado_mapa = "não aprendido: layout não reproduzido"
     return extracao
 
 
-def _data(bruto: str | None, documento: str, achada, com_imagem: bool, nome: str, alertas: list[str]):
+def _data(bruto: str | None, documento: str, achada, com_imagem: bool, nome: str, alertas: list[str],
+          fim: bool = False):
     """A data da IA só vale se estiver escrita no texto; senão, a que o código achar; senão, a lida de imagem."""
-    data = data_confirmada(bruto, documento) or achada
-    if data is None and com_imagem and (data := converter_data(bruto)) is not None:
+    data = data_confirmada(bruto, documento, fim) or achada
+    if data is None and com_imagem and (data := converter_periodo(bruto, fim)) is not None:
         alertas.append(f"{nome} lida de imagem ({data:%d/%m/%Y}): confira")
     return data
 
 
 def _promocao(linha: Linha, l: LinhaIA, documento: str, com_imagem: bool, formato: Formato, hoje) -> None:
-    fim = data_confirmada(l.promocao_ate, documento) or (converter_data(l.promocao_ate) if com_imagem else None)
+    linha.observacao = "; ".join(filter(None, [linha.observacao, f"promoção até {l.promocao_ate.strip()}"]))
+    fim = (data_confirmada(l.promocao_ate, documento, fim=True)
+           or (converter_periodo(l.promocao_ate, fim=True) if com_imagem else None))
     if fim is None:
         linha.marcar(f"fim da promoção '{l.promocao_ate}' não confirmado no documento")
     elif fim < hoje and l.preco_normal_texto:
@@ -200,9 +206,9 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
     inicio = _data(ext.vigencia_inicio, documento, encontrar_vigencia(documento), bool(com_imagem), "vigência",
                    r.alertas)
     if inicio is None:
-        inicio = agora.date()
-        r.alertas.append(f"vigência não encontrada no PDF; usada a data do processamento ({inicio:%d/%m/%Y})")
-    fim = _data(ext.valida_ate, documento, encontrar_validade(documento), bool(com_imagem), "validade", r.alertas)
+        r.alertas.append("vigência não encontrada no PDF; coluna Vigência em branco")
+    fim = _data(ext.valida_ate, documento, encontrar_validade(documento), bool(com_imagem), "validade", r.alertas,
+                fim=True)
     fornecedor = ext.fornecedor.strip()
     forn_chave = ctx.base.resolver_fornecedor(fornecedor, ext.cnpj)
     linhas = []

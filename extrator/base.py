@@ -106,7 +106,7 @@ class Base:
             chaves.add(k)
             vigencia = linha.vigencia or hoje
             dados = dict(fornecedor=linha.fornecedor, codigo=linha.codigo, produto=linha.produto,
-                         variacao=linha.variacao, preco_novo=linha.preco, vigencia_nova=vigencia)
+                         variacao=linha.variacao, preco_novo=linha.preco, vigencia_nova=linha.vigencia)
             item = self._item(k)
             if item is None:
                 mudancas.append(Mudanca(classificacao="novo", **dados))

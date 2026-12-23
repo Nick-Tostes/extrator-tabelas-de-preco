@@ -111,7 +111,7 @@ def test_mapa_em_experiencia_que_discorda_e_descartado(ctx):
     r = processar_arquivo("b.pdf", pdf_linhas(vigencia="02/12/2026"), ctx, AGORA)
     assert any("discordou" in a for a in r.alertas)
     assert MOTIVO_DISCORDA in r.linhas[0].motivos
-    assert r.estado_mapa == "não aprendido"
+    assert r.estado_mapa == "não aprendido: layout não reproduzido"
     assert ctx.mapas.listar() == []
 
 
@@ -187,6 +187,13 @@ def test_mapa_promovido_nao_roda_com_pagina_sem_texto(ctx):
     r = processar_arquivo("misto.pdf", buf.getvalue(), ctx, AGORA)
     assert r.caminho != "mapa" and ctx.ia.chamadas == antes + 1
     assert [(m.id, m.estado) for m in ctx.mapas.listar()] == [(promovido.id, "promovido")]
+    assert r.estado_mapa == "promovido, não usado: página sem texto"
+
+
+def test_mapa_nao_aprendido_diz_o_motivo(ctx):
+    ctx.ia.linhas = linhas_ia(ITENS)
+    r = processar_arquivo("e.pdf", pdf_escaneado(), ctx, AGORA)
+    assert r.estado_mapa == "não aprendido: página sem texto"
 
 
 # --- leitura do documento e regra do preço (C3) ---
@@ -225,9 +232,25 @@ def test_datas_inventadas_pela_ia_sao_ignoradas(ctx):
     assert r.para_conferir == 0 and not any("vencida" in a for a in r.alertas)
 
 
-def test_sem_inicio_a_vigencia_e_a_data_do_processamento(ctx):
+def test_sem_inicio_a_vigencia_fica_em_branco_e_a_linha_ok(ctx):
     r = processar_arquivo("s.pdf", pdf_linhas(vigencia=""), ctx, AGORA)
-    assert all(l.vigencia == AGORA.date() for l in r.linhas)
+    assert all(l.vigencia is None and l.status == "OK" for l in r.linhas)
+    assert aprovar(r.sha256, ctx, AGORA).aprovado_em == AGORA
+    assert {l.vigencia for l in ctx.base.vigentes()} == {AGORA.date()}
+
+
+def test_semestre_no_topo_da_tabela_e_a_vigencia(ctx):
+    semestre = Paragraph("1º semestre de 2027", getSampleStyleSheet()["Normal"])
+    r = processar_arquivo("s.pdf", pdf_linhas(vigencia="", extra=[semestre]), ctx, AGORA)
+    assert all(l.vigencia == date(2027, 1, 1) for l in r.linhas)
+    assert not any("vigência" in a for a in r.alertas)
+
+
+def test_mes_lido_de_imagem_vale_com_alerta(ctx):
+    ctx.ia.vigencia_inicio = "Janeiro/2027"
+    r = processar_arquivo("e.pdf", pdf_escaneado(), ctx, AGORA)
+    assert all(l.vigencia == date(2027, 1, 1) for l in r.linhas)
+    assert "vigência lida de imagem (01/01/2027): confira" in r.alertas
 
 
 def test_tabela_vencida_gera_alerta_e_linhas_para_conferir(ctx):
@@ -293,11 +316,11 @@ def test_falha_da_api_vira_mensagem_para_a_pessoa(ctx):
     assert r.recusa == "Não consegui consultar a IA agora. Tente de novo em alguns minutos."
 
 
-def test_vigencia_ausente_usa_a_data_do_processamento_com_alerta(ctx):
+def test_vigencia_ausente_fica_em_branco_com_alerta(ctx):
     ctx.ia.vigencia_inicio = "05/01/2027"  # não está no texto: inventada
     r = processar_arquivo("s.pdf", pdf_linhas(vigencia=""), ctx, AGORA)
-    assert all(l.vigencia == AGORA.date() for l in r.linhas)
-    assert "vigência não encontrada no PDF; usada a data do processamento (22/12/2026)" in r.alertas
+    assert all(l.vigencia is None for l in r.linhas)
+    assert "vigência não encontrada no PDF; coluna Vigência em branco" in r.alertas
 
 
 def test_vigencia_lida_de_imagem_vale_com_alerta(ctx):
@@ -337,6 +360,17 @@ def test_promocao_em_vigor_fica_com_o_preco_promocional(ctx):
     r = _promocao(ctx, "31/01/2027")
     assert r.linhas[0].preco == ITENS[0][4]
     assert not any("promoção" in m for m in r.linhas[0].motivos)
+
+
+def test_fim_da_promocao_vai_para_a_observacao(ctx):
+    linhas = linhas_ia(ITENS)
+    linhas[0] = linhas[0].model_copy(update={"preco_normal_texto": "R$ 30,00", "promocao_ate": "31/01/2027",
+                                             "observacao": "De R$ 30,00"})
+    linhas[1] = linhas[1].model_copy(update={"promocao_ate": "fim do estoque"})
+    ctx.ia.linhas = linhas
+    r = processar_arquivo("p.pdf", _com_texto("Promoção válida até 31/01/2027. De R$ 30,00"), ctx, AGORA)
+    assert r.linhas[0].observacao == "De R$ 30,00; promoção até 31/01/2027"
+    assert r.linhas[1].observacao == "promoção até fim do estoque"
 
 
 def test_fim_de_promocao_inventado_pela_ia_vai_para_conferir(ctx):
