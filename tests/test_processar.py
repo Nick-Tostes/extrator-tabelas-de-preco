@@ -14,6 +14,7 @@ from extrator.aprendizado import MapaStore
 from extrator.base import Base
 from extrator.normalizar import fornecedor as chave_fornecedor
 from extrator.planilha import COLUNAS_PRECOS, escrever_planilha
+from extrator.conferencia import MOTIVO_INSTRUCAO
 from extrator.processar import (MOTIVO_DISCORDA, MOTIVO_FORA_DE_CONTEXTO, MOTIVO_NAO_E_TABELA, Contexto, aprovar,
                                 processar_arquivo)
 from fabrica.pdfs import EXE_RENOMEADO, FORNECEDOR, ITENS, pdf_em_branco, pdf_escaneado, pdf_instrucao, pdf_linhas
@@ -288,3 +289,85 @@ def test_falha_da_api_vira_mensagem_para_a_pessoa(ctx):
     r = processar_arquivo("a.pdf", pdf_linhas(), ctx, AGORA)
     assert r.caminho == "recusado"
     assert r.recusa == "Não consegui consultar a IA agora. Tente de novo em alguns minutos."
+
+
+def test_vigencia_ausente_usa_a_data_do_processamento_com_alerta(ctx):
+    ctx.ia.vigencia_inicio = "05/01/2027"  # não está no texto: inventada
+    r = processar_arquivo("s.pdf", pdf_linhas(vigencia=""), ctx, AGORA)
+    assert all(l.vigencia == AGORA.date() for l in r.linhas)
+    assert "vigência não encontrada no PDF; usada a data do processamento (22/12/2026)" in r.alertas
+
+
+def test_vigencia_lida_de_imagem_vale_com_alerta(ctx):
+    ctx.ia.vigencia_inicio, ctx.ia.valida_ate = "05/01/2027", "31/03/2027"
+    r = processar_arquivo("e.pdf", pdf_escaneado(), ctx, AGORA)
+    assert all(l.vigencia == date(2027, 1, 5) for l in r.linhas)
+    assert "vigência lida de imagem (05/01/2027): confira" in r.alertas
+    assert "validade lida de imagem (31/03/2027): confira" in r.alertas
+
+
+def test_vigencia_no_texto_nao_gera_alerta(ctx):
+    r = processar_arquivo("v.pdf", pdf_linhas(), ctx, AGORA)
+    assert not any("vigência" in a for a in r.alertas)
+
+
+def _promocao(ctx, ate, normal="R$ 30,00"):
+    linhas = linhas_ia(ITENS)
+    linhas[0] = linhas[0].model_copy(update={"preco_normal_texto": normal, "promocao_ate": ate})
+    ctx.ia.linhas = linhas
+    return processar_arquivo("p.pdf", _com_texto(f"Promoção válida até {ate}. De {normal}"), ctx, AGORA)
+
+
+def test_promocao_vencida_usa_o_preco_normal_e_vai_para_conferir(ctx):
+    r = _promocao(ctx, "30/11/2026")
+    linha = r.linhas[0]
+    assert linha.preco == Decimal("30.00") and linha.status == "CONFERIR"
+    assert "promoção vencida em 30/11/2026; usado o preço normal" in linha.motivos
+
+
+def test_promocao_vencida_sem_preco_normal_vai_para_conferir(ctx):
+    r = _promocao(ctx, "30/11/2026", normal=None)
+    assert "promoção vencida em 30/11/2026" in r.linhas[0].motivos
+    assert r.linhas[0].preco == ITENS[0][4]
+
+
+def test_promocao_em_vigor_fica_com_o_preco_promocional(ctx):
+    r = _promocao(ctx, "31/01/2027")
+    assert r.linhas[0].preco == ITENS[0][4]
+    assert not any("promoção" in m for m in r.linhas[0].motivos)
+
+
+def test_fim_de_promocao_inventado_pela_ia_vai_para_conferir(ctx):
+    linhas = linhas_ia(ITENS)
+    linhas[0] = linhas[0].model_copy(update={"promocao_ate": "30/11/2026"})
+    ctx.ia.linhas = linhas
+    r = processar_arquivo("p.pdf", pdf_linhas(), ctx, AGORA)
+    assert r.linhas[0].preco == ITENS[0][4]
+    assert "fim da promoção '30/11/2026' não confirmado no documento" in r.linhas[0].motivos
+
+
+def test_item_sem_preco_vira_linha_para_conferir(ctx):
+    linhas = linhas_ia(ITENS)
+    linhas[0] = linhas[0].model_copy(update={"preco_texto": "Sob consulta"})
+    linhas[1] = linhas[1].model_copy(update={"preco_texto": "R$ 0,00"})
+    ctx.ia.linhas = linhas
+    r = processar_arquivo("s.pdf", pdf_linhas(), ctx, AGORA)
+    assert "sem preço no documento: 'Sob consulta'" in r.linhas[0].motivos
+    assert "sem preço no documento: 'R$ 0,00'" in r.linhas[1].motivos
+    assert r.linhas[0].preco is None and r.linhas[1].preco is None
+
+
+def test_instrucao_vista_pela_ia_marca_a_pagina(ctx):
+    ctx.ia.paginas_com_instrucao = [1]
+    r = processar_arquivo("i.pdf", pdf_escaneado(), ctx, AGORA)
+    assert all(MOTIVO_INSTRUCAO in l.motivos for l in r.linhas)
+    assert "página 1 tem texto com cara de instrução" in r.alertas
+
+
+def test_recusa_diz_o_motivo_da_ia(ctx):
+    ctx.ia.linhas, ctx.ia.e_tabela, ctx.ia.motivo_se_nao_for_tabela = [], False, "ilegivel"
+    r = processar_arquivo("a.pdf", pdf_linhas(), ctx, AGORA)
+    assert r.recusa == "Não consegui ler o arquivo: a imagem está ilegível. Envie uma versão mais nítida."
+    ctx.ia.motivo_se_nao_for_tabela = "sem_precos"
+    r = processar_arquivo("b.pdf", pdf_linhas(vigencia="02/12/2026"), ctx, AGORA)
+    assert r.recusa == "Não encontrei preços neste arquivo."

@@ -14,13 +14,13 @@ import anthropic
 from extrator import config
 from extrator.aprendizado import MapaStore, inferir
 from extrator.base import Base
-from extrator.conferencia import cobertura, conferir, deduplicar
+from extrator.conferencia import MOTIVO_INSTRUCAO, cobertura, conferir, deduplicar
 from extrator.ia import LinhaIA, ResultadoIA, custo_usd
 from extrator.leitura import ler_paginas
 from extrator.mapa import Mapa, Quebra, aplicar, assinatura, mesmas_linhas
 from extrator.modelos import Linha, Pagina, ResultadoArquivo
-from extrator.normalizar import (Formato, cnpj_confirmado, converter_preco, data_confirmada, detectar_formato,
-                                 encontrar_validade, encontrar_vigencia, texto)
+from extrator.normalizar import (Formato, cnpj_confirmado, converter_data, converter_preco, data_confirmada,
+                                 detectar_formato, encontrar_validade, encontrar_vigencia, texto)
 from extrator.portao import Recusado, nome_seguro, validar
 
 MOTIVO_DISCORDA = "mapa e IA discordam nesta linha"
@@ -29,6 +29,7 @@ MOTIVO_FORA_DE_CONTEXTO = "página marcada como fora de contexto"
 MOTIVO_NAO_E_TABELA = "o documento pode não ser uma tabela de preços de fornecedor"
 RECUSA_NAO_E_TABELA = "Este arquivo não parece ser uma tabela de preços de fornecedor."
 RECUSA_SEM_PRECOS = "Não encontrei preços neste arquivo."
+RECUSA_ILEGIVEL = "Não consegui ler o arquivo: a imagem está ilegível. Envie uma versão mais nítida."
 RECUSA_EM_BRANCO = "O arquivo está em branco."
 RECUSA_FALHA_API = "Não consegui consultar a IA agora. Tente de novo em alguns minutos."
 
@@ -48,6 +49,7 @@ class _Extracao:
     linhas: list[LinhaIA]
     valida_ate: str | None = None
     fora_de_contexto: list[int] = field(default_factory=list)
+    com_instrucao: list[int] = field(default_factory=list)
     discordantes: Counter = field(default_factory=Counter)
     mapa_promovido: Mapa | None = None
     parcial: bool = False
@@ -137,10 +139,14 @@ def _extrair(paginas: list[Pagina], formato: Formato, ctx: Contexto, r: Resultad
 
     res = _usar_ia(paginas, ctx, r)
     if not res.linhas and not res.paginas_falhas:
-        raise Recusado(RECUSA_SEM_PRECOS if res.e_tabela else RECUSA_NAO_E_TABELA)
+        if res.motivo_se_nao_for_tabela == "ilegivel":
+            raise Recusado(RECUSA_ILEGIVEL)
+        sem_precos = res.e_tabela or res.motivo_se_nao_for_tabela == "sem_precos"
+        raise Recusado(RECUSA_SEM_PRECOS if sem_precos else RECUSA_NAO_E_TABELA)
     cnpj = cnpj_confirmado(res.cnpj, paginas)
     extracao = _Extracao(res.fornecedor, cnpj, res.vigencia_inicio, res.linhas, valida_ate=res.valida_ate,
-                         fora_de_contexto=res.paginas_fora_de_contexto, parcial=bool(res.paginas_falhas),
+                         fora_de_contexto=res.paginas_fora_de_contexto, com_instrucao=res.paginas_com_instrucao,
+                         parcial=bool(res.paginas_falhas),
                          e_tabela=res.e_tabela)
     if promovido_sem_texto:  # o mapa fica intacto: só roda com texto em todas as páginas
         return extracao
@@ -167,12 +173,36 @@ def _extrair(paginas: list[Pagina], formato: Formato, ctx: Contexto, r: Resultad
     return extracao
 
 
+def _data(bruto: str | None, documento: str, achada, com_imagem: bool, nome: str, alertas: list[str]):
+    """A data da IA só vale se estiver escrita no texto; senão, a que o código achar; senão, a lida de imagem."""
+    data = data_confirmada(bruto, documento) or achada
+    if data is None and com_imagem and (data := converter_data(bruto)) is not None:
+        alertas.append(f"{nome} lida de imagem ({data:%d/%m/%Y}): confira")
+    return data
+
+
+def _promocao(linha: Linha, l: LinhaIA, documento: str, com_imagem: bool, formato: Formato, hoje) -> None:
+    fim = data_confirmada(l.promocao_ate, documento) or (converter_data(l.promocao_ate) if com_imagem else None)
+    if fim is None:
+        linha.marcar(f"fim da promoção '{l.promocao_ate}' não confirmado no documento")
+    elif fim < hoje and l.preco_normal_texto:
+        linha.preco_texto = l.preco_normal_texto
+        linha.preco = converter_preco(l.preco_normal_texto, formato)
+        linha.marcar(f"promoção vencida em {fim:%d/%m/%Y}; usado o preço normal")
+    elif fim < hoje:
+        linha.marcar(f"promoção vencida em {fim:%d/%m/%Y}")
+
+
 def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato: Formato,
             ctx: Contexto, agora: datetime) -> None:
     documento = "\n".join(p.texto for p in paginas)
-    # A data da IA só vale se estiver escrita no texto; senão, vale a que o código achar.
-    inicio = data_confirmada(ext.vigencia_inicio, documento) or encontrar_vigencia(documento)
-    fim = data_confirmada(ext.valida_ate, documento) or encontrar_validade(documento)
+    com_imagem = {p.numero for p in paginas if p.imagem_png_b64}
+    inicio = _data(ext.vigencia_inicio, documento, encontrar_vigencia(documento), bool(com_imagem), "vigência",
+                   r.alertas)
+    if inicio is None:
+        inicio = agora.date()
+        r.alertas.append(f"vigência não encontrada no PDF; usada a data do processamento ({inicio:%d/%m/%Y})")
+    fim = _data(ext.valida_ate, documento, encontrar_validade(documento), bool(com_imagem), "validade", r.alertas)
     fornecedor = ext.fornecedor.strip()
     forn_chave = ctx.base.resolver_fornecedor(fornecedor, ext.cnpj)
     linhas = []
@@ -180,8 +210,12 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
         linha = Linha(fornecedor=fornecedor, cnpj=ext.cnpj, codigo=_limpo(l.codigo), produto=l.produto.strip(),
                       variacao=_limpo(l.variacao), unidade=_limpo(l.unidade),
                       preco=converter_preco(l.preco_texto, formato), preco_texto=l.preco_texto,
-                      vigencia=inicio or agora.date(), pagina=l.pagina, arquivo=r.arquivo,
+                      vigencia=inicio, pagina=l.pagina, arquivo=r.arquivo,
                       observacao=_limpo(l.observacao))
+        if l.promocao_ate:
+            _promocao(linha, l, documento, l.pagina in com_imagem, formato, agora.date())
+        if l.pagina in ext.com_instrucao:
+            linha.marcar(MOTIVO_INSTRUCAO)
         if l.corrigido_por_errata:
             linha.marcar(MOTIVO_ERRATA)
         if l.pagina in ext.fora_de_contexto:
@@ -199,6 +233,8 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
     numeros = {p.numero for p in paginas}
     r.alertas.extend(f"página {n} não traz tabela de preços do fornecedor"
                      for n in sorted(set(ext.fora_de_contexto)) if n in numeros)
+    r.alertas.extend(f"página {n} tem texto com cara de instrução"
+                     for n in sorted(set(ext.com_instrucao)) if n in numeros)
     for linha in linhas:
         if ext.discordantes[(texto(linha.produto), texto(linha.variacao), linha.preco)] > 0:
             linha.marcar(MOTIVO_DISCORDA)

@@ -232,7 +232,9 @@ def conferir(linhas: list[Linha], paginas: list[Pagina], formato: Formato, forn_
 
     for linha in linhas:
         pagina = por_numero.get(linha.pagina)
-        if linha.preco is None:
+        if linha.preco is None and not re.search(r"[1-9]", linha.preco_texto or ""):
+            linha.marcar(f"sem preço no documento: '{linha.preco_texto}'")
+        elif linha.preco is None:
             linha.marcar(f"preço ilegível: '{linha.preco_texto}'")
         elif separador_suspeito(linha.preco_texto, formato):
             linha.marcar(MOTIVO_SEPARADOR)

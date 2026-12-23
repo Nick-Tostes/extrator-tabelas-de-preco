@@ -25,9 +25,15 @@ def test_preco_ausente_do_texto():
 
 
 def test_preco_ilegivel():
+    linha = _linha(preco=None, preco_texto="R$ 1O,5O")
+    conferir([linha], [PAG], "br", "f")
+    assert "preço ilegível: 'R$ 1O,5O'" in linha.motivos
+
+
+def test_sem_preco_no_documento():
     linha = _linha(preco=None, preco_texto="sob consulta")
     conferir([linha], [PAG], "br", "f")
-    assert "preço ilegível: 'sob consulta'" in linha.motivos
+    assert linha.motivos[0] == "sem preço no documento: 'sob consulta'"
 
 
 def test_pagina_lida_de_imagem():

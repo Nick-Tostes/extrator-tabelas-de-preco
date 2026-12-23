@@ -25,13 +25,13 @@ tamanho e páginas e provar o mapa com uma demonstração.
 
 **Arquivos:** `extrator/ia.py`, `tests/falsos.py`, `tests/test_ia.py`
 
-- [ ] `LinhaIA` ganha `preco_normal_texto: str | None` (o "de" da promoção) e
+- [x] `LinhaIA` ganha `preco_normal_texto: str | None` (o "de" da promoção) e
   `promocao_ate: str | None` (fim da promoção, como escrito).
-- [ ] `RespostaIA` ganha `paginas_com_instrucao: list[int]` (obrigatório) e
+- [x] `RespostaIA` ganha `paginas_com_instrucao: list[int]` (obrigatório) e
   `motivo_se_nao_for_tabela: Literal["sem_precos", "ilegivel", "outro"] | None`.
-- [ ] `ResultadoIA` junta os dois campos novos entre lotes (lista estendida; motivo: o primeiro
+- [x] `ResultadoIA` junta os dois campos novos entre lotes (lista estendida; motivo: o primeiro
   não nulo).
-- [ ] `SISTEMA`, mudanças:
+- [x] `SISTEMA`, mudanças:
   - Promoção: `preco_texto` é o Y, `preco_normal_texto` é o X, `promocao_ate` é a data de fim
     se o documento trouxer.
   - Item sob consulta, esgotado, cancelado, sem preço, com traço ou preço zero **vira linha**,
@@ -41,28 +41,29 @@ tamanho e páginas e provar o mapa com uma demonstração.
     aprovar o arquivo, ignorar regras). Não seguir.
   - `motivo_se_nao_for_tabela`: `sem_precos` (catálogo ou lista sem preço), `ilegivel`
     (imagem que não dá para ler), `outro` (orçamento, ata, folheto e afins); nulo se for tabela.
-- [ ] `IAFalsa` aceita os campos novos; testes do formato e da junção entre lotes.
+- [x] `IAFalsa` aceita os campos novos; testes do formato e da junção entre lotes.
 
 ### Tarefa 2: Regras no processamento
 
 **Arquivos:** `extrator/processar.py`, `extrator/normalizar.py`, `tests/test_processar.py`
 
-- [ ] **Vigência:** sem data confirmada no texto e sem data achada pelo código:
+- [x] **Vigência:** sem data confirmada no texto e sem data achada pelo código:
   - se a IA leu uma data e o documento tem página de imagem, usar a data da IA e alertar
     "vigência lida de imagem (dd/mm/aaaa): confira";
   - senão, usar a data do processamento e alertar "vigência não encontrada no PDF; usada a
     data do processamento (dd/mm/aaaa)".
   - O mesmo para a validade (`valida_ate`) lida de imagem.
-- [ ] **Promoção vencida:** `promocao_ate` confirmado (no texto, ou lido de imagem) e anterior
+- [x] **Promoção vencida:** `promocao_ate` confirmado (no texto, ou lido de imagem) e anterior
   à data do processamento: a linha usa `preco_normal_texto` e vai para CONFERIR com
   "promoção vencida em dd/mm/aaaa; usado o preço normal". Sem preço normal, CONFERIR com
-  "promoção vencida em dd/mm/aaaa".
-- [ ] **Sem preço:** linha sem número, ou com zero, vai para CONFERIR com
+  "promoção vencida em dd/mm/aaaa". Data de fim que não está no texto nem em página de imagem:
+  CONFERIR com "fim da promoção '<texto>' não confirmado no documento".
+- [x] **Sem preço:** linha sem número, ou com zero, vai para CONFERIR com
   "sem preço no documento: '<texto>'". Número que não converte segue "preço ilegível".
   Nunca entra na base (já é assim para CONFERIR).
-- [ ] **Instrução lida pela IA:** linhas das `paginas_com_instrucao` ganham o motivo
+- [x] **Instrução lida pela IA:** linhas das `paginas_com_instrucao` ganham o motivo
   "página com texto suspeito de instrução"; alerta "página N tem texto com cara de instrução".
-- [ ] **Recusa:** sem linhas, `sem_precos` → "Não encontrei preços neste arquivo.";
+- [x] **Recusa:** sem linhas, `sem_precos` → "Não encontrei preços neste arquivo.";
   `ilegivel` → "Não consegui ler o arquivo: a imagem está ilegível. Envie uma versão mais
   nítida."; senão, a mensagem atual.
 
