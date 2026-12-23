@@ -83,8 +83,10 @@ def test_cobertura_ignora_numero_fora_da_coluna_de_preco():
     pagina = Pagina(numero=1, texto=(
         "Cód  Produto        NCM         Peso    Qtd   Unitário    Total\n"
         "A1   Painel MDF     4411.14.00  12,50   2,00  R$ 189,90   R$ 379,80\n"
-        "A2   Cola PVA       3506.10.90   1,25   3,00  R$  32,00   R$  96,00"))
-    linhas = [_linha(codigo="A1"), _linha(produto="Cola PVA", preco="32.00", preco_texto="R$ 32,00", codigo="A2")]
+        "A2   Cola PVA       3506.10.90   1,25   3,00  R$  32,00   R$  96,00\n"
+        "A3   Lixa           6805.30.10   0,10   1,00  R$   0,00   R$   0,00"))
+    linhas = [_linha(codigo="A1"), _linha(produto="Cola PVA", preco="32.00", preco_texto="R$ 32,00", codigo="A2"),
+              _linha(produto="Lixa", preco=None, preco_texto="R$ 0,00", codigo="A3")]
     assert cobertura(linhas, [pagina], "br") == []
 
 

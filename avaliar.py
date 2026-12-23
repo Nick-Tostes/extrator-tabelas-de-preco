@@ -24,7 +24,7 @@ from extrator import config
 from extrator.aprendizado import MapaStore
 from extrator.base import Base
 from extrator.modelos import Linha
-from extrator.normalizar import converter_preco, texto
+from extrator.normalizar import SEPARADOR_PARTES, converter_preco, texto
 from extrator.processar import Contexto, aprovar, processar_arquivo
 
 METRICAS = ["esperadas", "certas", "preco_errado", "faltando", "a_mais", "erro_silencioso"]
@@ -88,7 +88,7 @@ def _jaccard(a: set[str], b: set[str]) -> float:
 
 def _partes(variacao) -> frozenset[str]:
     """Variação como conjunto de partes: "2 lugares / Grade 3" e "2 lugares, Grade 3" são a mesma."""
-    return frozenset(t for t in (texto(p) for p in re.split(r"\s*[/·|;]\s*|,\s+", variacao or "")) if t)
+    return frozenset(t for t in (texto(p) for p in SEPARADOR_PARTES.split(variacao or "")) if t)
 
 
 def comparar_casos(linhas: list[Linha], esperadas: list[dict]) -> Counter:

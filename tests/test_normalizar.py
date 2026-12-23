@@ -35,6 +35,12 @@ def test_chave_por_codigo_e_por_produto():
     assert n.chave("f", None, "Painel", "15 mm") == n.chave("f", "", "painel", "15mm")
 
 
+def test_chave_ignora_o_separador_e_a_ordem_das_partes_da_variacao():
+    formas = ["2 lugares, Grade 1", "2 lugares · Grade 1", "2 lugares / Grade 1", "Grade 1 | 2 lugares"]
+    assert len({n.chave("f", "A1", "Sofá", v) for v in formas}) == 1
+    assert n.chave("f", "A1", "Sofá", "2 lugares, Grade 1") != n.chave("f", "A1", "Sofá", "2 lugares, Grade 2")
+
+
 @pytest.mark.parametrize(
     "bruto,formato,esperado",
     [

@@ -56,11 +56,19 @@ def cnpj_confirmado(cnpj: str | None, paginas) -> str | None:
     return digitos if digitos in re.sub(r"\D", "", " ".join(p.texto for p in paginas)) else None
 
 
+SEPARADOR_PARTES = re.compile(r"\s*[/·|;]\s*|,\s+")  # "2 lugares, Grade 1", "2 lugares · Grade 1"...
+
+
+def _variacao(variacao: str | None) -> str:
+    """As partes da variação em ordem fixa: o separador e a ordem que a IA escolheu não mudam o item."""
+    return " / ".join(sorted(p for p in (texto(v) for v in SEPARADOR_PARTES.split(variacao or "")) if p))
+
+
 def chave(fornecedor_chave: str, codigo: str | None, produto: str, variacao: str | None) -> str:
     """Chave do item: pelo código do fornecedor quando existe, senão por produto e variação."""
     if codigo and texto(codigo):
-        return f"{fornecedor_chave}|c|{texto(codigo)}|{texto(variacao)}"
-    return f"{fornecedor_chave}|p|{texto(produto)}|{texto(variacao)}"
+        return f"{fornecedor_chave}|c|{texto(codigo)}|{_variacao(variacao)}"
+    return f"{fornecedor_chave}|p|{texto(produto)}|{_variacao(variacao)}"
 
 
 def converter_preco(bruto: str | None, formato: Formato = "br") -> Decimal | None:

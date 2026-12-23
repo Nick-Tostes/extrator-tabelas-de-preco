@@ -57,6 +57,8 @@ def test_mesmo_arquivo_nao_roda_de_novo(ctx):
     processar_arquivo("a.pdf", dados, ctx, AGORA)
     r = processar_arquivo("renomeado.pdf", dados, ctx, AGORA)
     assert r.repetido and ctx.ia.chamadas == 1
+    assert (r.arquivo, r.original) == ("renomeado.pdf", "a.pdf")
+    assert ctx.base.buscar(sha=r.sha256).arquivo == "a.pdf"  # o registro do original fica intacto
 
 
 def test_mesmo_conteudo_em_outro_arquivo_nao_roda_de_novo(ctx):

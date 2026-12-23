@@ -7,7 +7,7 @@ from decimal import Decimal
 from statistics import median
 
 from extrator.modelos import Linha, Pagina
-from extrator.normalizar import (_TOKEN, Formato, chave, converter_preco, parece_preco,
+from extrator.normalizar import (_TOKEN, SEPARADOR_PARTES, Formato, chave, converter_preco, parece_preco,
                                  separador_suspeito, texto)
 
 MOTIVO_CONFLITO_ARQUIVO = "conflito: mesmo item com dois preços neste arquivo"
@@ -22,7 +22,6 @@ _UNIDADE_APOS = re.compile(r"\s*(?:(?:mm|cm|m2|m|kg|g|ml|l|x)(?![a-z])|%)")
 _CELULA = re.compile(r"\S+(?: \S+)*")  # colunas do layout: separadas por 2 espaços ou mais
 # Célula sem preço ("—", "×", "sob consulta"): conta como coluna, para não deslocar as outras.
 _CELULA_VAZIA = re.compile(r"(?:(?<=\s\s)|^)[—–\-×x](?=\s\s|\s*$)|(?<!\S)(?:sob consulta|consulte)(?!\S)")
-_PARTES = re.compile(r"\s*[/·|;]\s*|,\s+")  # "2 lugares, Grade 1", "2 lugares · Grade 1"...
 _ENCHIMENTO = re.compile(r"[\s.·:*…\-–—]*")
 # Cara de código ("VD-140", "PD1107PT"), achado no texto mesmo que a IA não o tenha devolvido.
 _CARA_DE_CODIGO = re.compile(r"(?<![a-z0-9])(?:[a-z]{1,5}-\d{1,5}[a-z0-9]*|[a-z]{1,4}\d{3,}[a-z]*)(?![a-z0-9])")
@@ -188,7 +187,7 @@ def _ancorada(linha: Linha, linhas: list[str], precos: list[list], codigos: dict
     # Sem código, todas as palavras do produto: "Painel MDF Branco" não se confirma na linha do "Painel MDF Cru".
     palavras = (set(re.findall(r"[a-z]{3,}", texto(linha.produto)))
                 or set(re.findall(r"[a-z]{3,}", texto(linha.variacao))))
-    partes = [p for p in map(_padrao, _PARTES.split(linha.variacao or "")) if p]
+    partes = [p for p in map(_padrao, SEPARADOR_PARTES.split(linha.variacao or "")) if p]
     for i, atual in enumerate(linhas):
         if not any(valor == linha.preco for _, _, valor in precos[i]):
             continue
@@ -274,7 +273,8 @@ def cobertura(linhas: list[Linha], paginas: list[Pagina], formato: Formato) -> l
                       for t in p.texto.splitlines() for m in _TOKEN.finditer(t)
                       if parece_preco(m.group(0), formato)]
         # Só conta o que está na coluna de um preço capturado: peso, NCM e totais ficam de fora.
-        colunas = [(i - FOLGA_COLUNA, f + FOLGA_COLUNA) for (i, f), _, v in candidatos if v in capturados]
+        colunas = [(i - FOLGA_COLUNA, f + FOLGA_COLUNA) for (i, f), _, v in candidatos
+                   if v is not None and v in capturados]
         soltos = [t for (i, f), t, v in candidatos
                   if v is not None and v not in capturados and texto(t) not in descritivo
                   and (not colunas or any(i < b and a < f for a, b in colunas))]

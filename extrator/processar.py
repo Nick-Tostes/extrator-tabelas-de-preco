@@ -259,6 +259,8 @@ def processar_arquivo(nome: str, dados: bytes, ctx: Contexto, agora: datetime | 
 
     anterior = ctx.base.buscar(sha=arquivo.sha256)
     if anterior is not None:
+        if anterior.arquivo != arquivo.nome:  # o mesmo arquivo, renomeado
+            return anterior.model_copy(update=dict(arquivo=arquivo.nome, original=anterior.arquivo))
         return anterior
     try:
         paginas = ler_paginas(arquivo)
