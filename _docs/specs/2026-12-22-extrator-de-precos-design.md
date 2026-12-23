@@ -101,7 +101,12 @@ O preço é sempre `Decimal`, nunca `float`, e mantém as casas decimais do PDF.
 preservando a disposição das colunas. Uma página com menos de 20 caracteres úteis é tratada
 como escaneada e vira imagem PNG em resolução limitada. Também vira imagem a página com menos de
 200 caracteres e uma figura que cobre 30% dela ou mais: o texto solto (título, número de página) não
-é a tabela, que está na figura. A IA nunca recebe o PDF inteiro como
+é a tabela, que está na figura. Página em negrito falso (cada letra desenhada duas vezes, a ponto de
+a remoção tirar 10% das letras ou mais) fica com uma letra só; abaixo disso nada é removido, porque em
+letra miúda letras iguais vizinhas também ficam a menos de 1 ponto ("SISTEMA" viraria "SITEMA"). Página
+com dígitos diferentes desenhados no mesmo lugar (preço novo colado sobre o antigo) vai como imagem, com
+alerta "página N tem números sobrepostos (preço colado sobre outro): lida pela imagem; confira". A IA
+nunca recebe o PDF inteiro como
 documento, porque isso cobra texto **e** imagem de cada página.
 
 **Chamada à IA.**
@@ -127,6 +132,9 @@ documento, porque isso cobra texto **e** imagem de cada página.
   Resumo avisa "moeda não identificada: preencha a coluna Moeda antes de aprovar". Fora de BRL, o
   Resumo avisa "preços em EUR: a planilha não converte moeda" (com "(indicada pela IA, sem sinal
   de moeda no texto)" quando veio da IA), e a linha segue como está. A base guarda a moeda.
+  A linha pode ter moeda própria, indicada pela IA (coluna "FOB US$" numa tabela em reais); sem ela,
+  vale a do documento. Com mais de uma moeda, o formato do número sai dos preços de cada moeda
+  ("1,650" em dólar é 1.650), e a conferência e o padrão das variações comparam só preços da mesma moeda.
 - **Número sem centavos.** O formato (br ou us) sai dos preços com centavos; sem nenhum, do
   milhar do documento ("1.260" é br, "$3,370" é us).
   `paginas_com_instrucao` é onde a IA viu texto com cara de instrução, inclusive em imagem,
@@ -139,7 +147,7 @@ documento, porque isso cobra texto **e** imagem de cada página.
   esgotado, cancelado ou com preço zero **vira linha**, com a condição em observação, e vai
   para CONFERIR. Preço que o fornecedor não pratica (referência, mercado, concorrente,
   consumidor) não vira linha.
-- **Datas.** Valem dd/mm/aaaa, aaaa.mm.dd e aaaa-mm-dd, "15 de janeiro de 2027", "Jan 15, 2027",
+- **Datas.** Valem dd/mm/aaaa, dd.mm.aaaa, dd/mm/aa e dd.mm.aa (ano 20aa), aaaa.mm.dd e aaaa-mm-dd, "15 de janeiro de 2027", "Jan 15, 2027",
   mês em português ou inglês ("janeiro/2027", "jan de 2027", "fev 2027", "July, 2026"), mm/aaaa
   ("01/2027"), intervalo de meses ("jan/fev 2027") e semestre ("1º semestre de 2027"): o início
   é o primeiro dia do período, o fim é o último. A data da IA vale se o mesmo valor está escrito
@@ -172,6 +180,8 @@ marca a linha como CONFERIR e acrescenta um motivo legível.
 | Nem o texto nem a IA indicam a moeda | "moeda não identificada no documento" |
 | Tabela vencida (data de validade no texto já passou) | "tabela vencida em dd/mm/aaaa" (todas as linhas) |
 | O preço não tem número, ou é zero (sob consulta, esgotado, "—") | "sem preço no documento: '…'" |
+| O preço veio vazio: a IA não conseguiu ler | "preço não lido no documento" (prioridade alta) |
+| Item ou preço riscado no documento (preço riscado não vale; vale o novo escrito ao lado) | "item ou preço riscado no documento" (prioridade alta) |
 | O preço tem número, mas não se converte | "preço ilegível: '…'" |
 | Promoção com data de fim já passada | "promoção vencida em dd/mm/aaaa; usado o preço normal" (o preço passa a ser o `preco_normal_texto`; sem ele, só "promoção vencida em dd/mm/aaaa") |
 | Data de fim da promoção que não está no texto nem em página de imagem | "fim da promoção '…' não confirmado no documento" |
@@ -308,11 +318,15 @@ O fornecedor é identificado pelo CNPJ quando o PDF traz (os 14 dígitos precisa
 texto), senão pelo nome sem sufixo societário (Ltda, ME, S.A., EIRELI). Se um fornecedor já
 existe na base pelo nome e chega com CNPJ, ou o contrário, é resolvido para o mesmo
 fornecedor, na hora de processar e de novo na hora de aprovar. Produto e variação são normalizados de forma
-conservadora: minúsculas, sem acento, espaços colapsados e `15 mm` igual a `15mm`; as partes de
+conservadora: minúsculas, sem acento, espaços colapsados e `15 mm` igual a `15mm`; em medida de dois
+números ou mais, "x", "×" e "*" valem o mesmo e a unidade sai ("210 × 90 × 80 cm" é "210x90x80"); as partes de
 uma variação composta valem em qualquer ordem e com qualquer separador ("2 lugares, Grade 1",
 "Grade 1 · 2 lugares" e "2 lugares - Grade 1" são o mesmo item; o hífen só separa com espaço dos
 dois lados, e "D-33" continua uma parte só). Nada além
-disso, porque juntar dois itens diferentes é pior que separar dois iguais.
+disso, porque juntar dois itens diferentes é pior que separar dois iguais. A exceção é o código: sem
+item com a chave exata, uma linha casa com o item da base que tem o mesmo código, se esse código é de
+um só item do fornecedor na base e de uma só linha no arquivo (a variação pode ter vindo escrita de
+outro jeito).
 
 | Classificação | Quando | Ao aprovar |
 |---|---|---|
@@ -347,7 +361,7 @@ Colunas, nesta ordem: Nº (da linha dentro do arquivo) · Fornecedor · Código 
 Preço · Moeda · Vigência · Status · Prioridade · Motivo · Observação · Arquivo · Página.
 Prioridade só existe em CONFERIR: "baixa" quando o preço foi achado e só a posição na linha do
 item, ou a leitura de imagem, impediu confirmar, ou quando o documento não traz preço para o item
-(célula vazia, sob consulta); "alta" no resto, com destaque mais forte. Observação traz a
+("—", sob consulta, "N/A"); "alta" no resto, inclusive preço que a IA não conseguiu ler, com destaque mais forte. Observação traz a
 condição escrita no documento ("De R$ 1.490,00", "sai de linha em 31/12/2026", "valor por m²").
 
 **Mudanças:** o que este envio muda na base. Uma linha por item novo, alterado, em conflito

@@ -1,3 +1,3 @@
 """Extrator de tabelas de preço em PDF."""
 
-VERSAO = "0.2.1"
+VERSAO = "0.2.2"

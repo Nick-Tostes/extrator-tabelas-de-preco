@@ -4,12 +4,13 @@ Nada entra em itens/versões sem aprovação (ver `aprovar`).
 """
 
 import sqlite3
+from collections import Counter
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
 from extrator.modelos import Linha, Mudanca, ResultadoArquivo, Revisada
-from extrator.normalizar import chave
+from extrator.normalizar import chave, texto
 from extrator.normalizar import fornecedor as chave_fornecedor
 
 MOTIVO_CONFLITO_BASE = "conflito com a base: preço diferente para a mesma vigência"
@@ -29,6 +30,11 @@ COLUNAS_NOVAS = [("arquivos", "hash_linhas", "TEXT"), ("versoes", "moeda", "TEXT
 
 
 MOTIVO_PESSOA = "conferido pela pessoa"
+
+
+def _codigos_unicos(linhas: list[Linha]) -> set[str]:
+    contagem = Counter(texto(l.codigo) for l in linhas if l.codigo and l.preco is not None)
+    return {c for c, n in contagem.items() if n == 1 and c}
 
 
 SEM_MOEDA_NA_REVISAO = "há linhas OK sem moeda: preencha a coluna Moeda e aprove de novo; nada gravado"
@@ -86,6 +92,21 @@ class Base:
         linha = self.con.execute("SELECT id FROM itens WHERE chave = ?", (k,)).fetchone()
         return linha[0] if linha else None
 
+    def _item_da_linha(self, forn_chave: str, linha: Linha, unicos: set[str]) -> tuple[int, str] | None:
+        """O item da base para a linha: pela chave; senão, pelo código, se ele é de um só item do fornecedor
+        na base e de uma só linha no arquivo (a variação pode vir escrita de outro jeito: "210 × 90 × 80 cm")."""
+        k = chave(forn_chave, linha.codigo, linha.produto, linha.variacao)
+        item = self._item(k)
+        if item is not None:
+            return item, k
+        codigo = texto(linha.codigo)
+        if not codigo or codigo not in unicos:
+            return None
+        prefixo = chave(forn_chave, linha.codigo, "", None)  # "<fornecedor>|c|<código>|"
+        achados = self.con.execute("SELECT id, chave FROM itens WHERE fornecedor_chave = ? AND substr(chave, 1, ?) = ?",
+                                   (forn_chave, len(prefixo), prefixo)).fetchall()
+        return tuple(achados[0]) if len(achados) == 1 else None
+
     def _ultima_versao(self, item_id: int) -> tuple[Decimal, date]:
         preco, vigencia = self.con.execute(
             "SELECT preco, vigencia FROM versoes WHERE item_id = ? ORDER BY vigencia DESC, id DESC LIMIT 1",
@@ -110,18 +131,20 @@ class Base:
     def classificar(self, linhas: list[Linha], forn_chave: str, hoje: date) -> list[Mudanca]:
         """Compara as linhas com a base sem gravar nada. Conflito marca a linha para conferir."""
         mudancas, chaves = [], set()
+        unicos = _codigos_unicos(linhas)
         for linha in linhas:
             if linha.preco is None:
                 continue
-            k = chave(forn_chave, linha.codigo, linha.produto, linha.variacao)
-            chaves.add(k)
             vigencia = linha.vigencia or hoje
             dados = dict(fornecedor=linha.fornecedor, codigo=linha.codigo, produto=linha.produto,
                          variacao=linha.variacao, preco_novo=linha.preco, moeda=linha.moeda, vigencia_nova=linha.vigencia)
-            item = self._item(k)
-            if item is None:
+            achado = self._item_da_linha(forn_chave, linha, unicos)
+            if achado is None:
+                chaves.add(chave(forn_chave, linha.codigo, linha.produto, linha.variacao))
                 mudancas.append(Mudanca(classificacao="novo", **dados))
                 continue
+            item, k = achado
+            chaves.add(k)
             preco, vigencia_anterior = self._ultima_versao(item)
             if preco == linha.preco:
                 classificacao = "igual"
@@ -160,6 +183,7 @@ class Base:
             _aplicar_revisao(r, revisao)
             if any(linha.moeda is None for n, linha in enumerate(r.linhas, start=1) if n in revisao):
                 raise ValueError(SEM_MOEDA_NA_REVISAO)
+        unicos = _codigos_unicos(r.linhas)
         with self.con:
             for numero, linha in enumerate(r.linhas, start=1):
                 if revisao is not None:  # a pessoa decide, inclusive sobre conflito dentro do arquivo
@@ -170,7 +194,8 @@ class Base:
                     continue
                 k = chave(forn_chave, linha.codigo, linha.produto, linha.variacao)
                 vigencia = linha.vigencia or hoje
-                item = self._item(k)
+                achado = self._item_da_linha(forn_chave, linha, unicos)
+                item = achado[0] if achado else None
                 if item is None:
                     item = self.con.execute(
                         "INSERT INTO itens (chave, fornecedor_chave, fornecedor, codigo, produto, variacao, unidade) "

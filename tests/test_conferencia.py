@@ -1,7 +1,7 @@
 from decimal import Decimal
 
-from extrator.conferencia import (MOTIVO_CONFLITO_ARQUIVO, MOTIVO_IMAGEM, MOTIVO_INSTRUCAO,
-                                  cobertura, conferir, deduplicar)
+from extrator.conferencia import (MOTIVO_CONFLITO_ARQUIVO, MOTIVO_IMAGEM, MOTIVO_INSTRUCAO, MOTIVO_NAO_LIDO,
+                                  MOTIVO_SEPARADOR, cobertura, conferir, deduplicar, prioridade)
 from extrator.modelos import Linha, Pagina
 
 PAG = Pagina(numero=1, texto="Painel MDF 15 mm    R$ 189,90\nCola PVA   R$ 32,00")
@@ -408,3 +408,27 @@ def test_prioridade_baixa_so_com_motivo_de_posicao_ou_imagem():
     assert prioridade(fraca) == "baixa"
     fraca.marcar("separador decimal ambíguo ou de outro formato: confira se é milhar ou centavo")
     assert prioridade(fraca) == "alta"
+
+
+def test_preco_vazio_e_nao_lido_com_prioridade_alta():
+    linha = _linha(preco=None, preco_texto="")
+    conferir([linha], [PAG], "br", "f")
+    assert linha.motivos[0] == MOTIVO_NAO_LIDO and prioridade(linha) == "alta"
+
+
+def test_medida_com_unidade_se_confirma_na_linha_do_item():
+    pag = Pagina(numero=1, texto="LS-01   Sofá Traço   210 × 90 × 80   6.510,00\nLS-02   Poltrona   74 × 76 × 80   2.604,00")
+    linha = _linha(produto="Sofá Traço", preco="6510", preco_texto="6.510,00", codigo="LS-01",
+                   variacao="210 × 90 × 80 cm")
+    conferir([linha], [pag], "br", "f")
+    assert linha.status == "OK"
+
+
+def test_moeda_da_linha_usa_o_formato_dela():
+    pag = Pagina(numero=1, texto="IM-01   Poltrona   9.870   1,650\nIM-02   Mesa   21.480   3,590")
+    reais = _linha(produto="Poltrona", preco="9870", preco_texto="9.870", codigo="IM-01", variacao="Nacionalizado")
+    dolar = _linha(produto="Poltrona", preco="1650", preco_texto="1,650", codigo="IM-01", variacao="FOB")
+    dolar.moeda = "USD"
+    conferir([reais, dolar], [pag], "br", "f", formatos={"USD": "us"})
+    assert MOTIVO_SEPARADOR not in dolar.motivos
+    assert not any(m.startswith("preço não encontrado") for m in dolar.motivos)

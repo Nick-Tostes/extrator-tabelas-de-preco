@@ -136,3 +136,23 @@ def pdf_senha(itens=ITENS) -> bytes:
     buf = BytesIO()
     escritor.write(buf)
     return buf.getvalue()
+
+
+def pdf_sobreposto(dobrado: bool = False) -> bytes:
+    """Linhas de tabela com texto sobreposto. `dobrado`: cada texto desenhado duas vezes, quase no mesmo
+    lugar (negrito falso). Senão, um preço novo colado por cima do antigo na 2ª linha."""
+    buf = BytesIO()
+    tela = canvas.Canvas(buf, pagesize=A4)
+    linhas = [("LC-01", "Linho Cascata", "168,90"), ("LC-02", "Veludo Grotao", "129,00"), ("LC-03", "Boucle Neblina", "156,00")]
+    tela.drawString(40, 800, "Tecidos de teste - vigencia a partir de 01/02/2027 - precos em R$ por metro")
+    for i, (codigo, nome, preco) in enumerate(linhas):
+        y = 760 - 20 * i
+        for dx in ((0, 0.4) if dobrado else (0,)):
+            tela.drawString(40 + dx, y, codigo)
+            tela.drawString(120 + dx, y, nome)
+            tela.drawString(400 + dx, y, preco)
+        if not dobrado and i == 1:
+            tela.drawString(401.5, y, "124,50")
+    tela.showPage()
+    tela.save()
+    return buf.getvalue()

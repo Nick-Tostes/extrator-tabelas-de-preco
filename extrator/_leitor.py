@@ -1,6 +1,7 @@
 """Leitura de um PDF não confiável. Roda em processo separado (ver leitura.py).
 
-Só extrai texto, tabelas e, nas páginas sem texto (ou com pouco texto e uma figura grande), uma imagem. Não executa JavaScript,
+Só extrai texto, tabelas e, nas páginas sem texto (ou com pouco texto e uma figura grande, ou com números
+sobrepostos), uma imagem. Não executa JavaScript,
 não abre anexos e não preenche formulários.
 """
 
@@ -65,6 +66,34 @@ def _maior_figura(pagina) -> float:
     return maior
 
 
+def _sem_letra_dobrada(pagina):
+    """Página em negrito falso (cada letra desenhada duas vezes): fica uma letra só. Só quando a página está
+    dobrada mesmo: em texto miúdo, letras iguais vizinhas ("SS") também ficam a menos de 1 ponto."""
+    limpa = pagina.dedupe_chars(extra_attrs=())
+    return limpa if len(limpa.chars) <= 0.9 * len(pagina.chars) else pagina
+
+
+def _numeros_sobrepostos(pagina) -> int:
+    """Pares de dígitos diferentes desenhados no mesmo lugar: um preço colado sobre outro."""
+    digitos = [c for c in pagina.chars if c["text"].isdigit()]
+    grade: dict[tuple[int, int], list] = {}
+    for c in digitos:
+        grade.setdefault((int(c["top"] // 10), int(c["x0"] // 10)), []).append(c)
+    pares = 0
+    for a in digitos:
+        ty, tx = int(a["top"] // 10), int(a["x0"] // 10)
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                for b in grade.get((ty + dy, tx + dx), ()):
+                    if b["text"] == a["text"] or id(b) <= id(a):
+                        continue
+                    largura = min(a["x1"], b["x1"]) - max(a["x0"], b["x0"])
+                    altura = min(a["bottom"], b["bottom"]) - max(a["top"], b["top"])
+                    if largura > 0.3 * min(a["width"], b["width"]) and altura > 0.5 * min(a["height"], b["height"]):
+                        pares += 1
+    return pares
+
+
 def ler(dados: bytes, limite_paginas: int, min_caracteres: int, lado_max: int,
         tempo_base: float = 60, tempo_por_pagina: float = 2,
         pouco_texto: int = 200, figura_grande: float = 0.30) -> dict:
@@ -86,13 +115,16 @@ def ler(dados: bytes, limite_paginas: int, min_caracteres: int, lado_max: int,
         relogio = _prazo(tempo_base + tempo_por_pagina * total - (time.monotonic() - inicio), relogio)
         paginas = []
         for numero, pagina in enumerate(pdf.pages, start=1):
+            pagina = _sem_letra_dobrada(pagina)
+            sobreposto = _numeros_sobrepostos(pagina) >= 2
             texto = pagina.extract_text(layout=True) or ""
             texto = "\n".join(linha.rstrip() for linha in texto.splitlines())
             texto = re.sub(r"\n{3,}", "\n\n", texto).strip("\n")
             imagem, em_branco = None, False
             caracteres = len("".join(texto.split()))
             # texto solto em volta de uma figura grande (título, nº de página): a tabela está na figura
-            if caracteres < min_caracteres or (caracteres < pouco_texto and _maior_figura(pagina) >= figura_grande):
+            if (caracteres < min_caracteres or sobreposto
+                    or (caracteres < pouco_texto and _maior_figura(pagina) >= figura_grande)):
                 resolucao = min(150, lado_max * 72 / max(pagina.width, pagina.height))
                 figura = pagina.to_image(resolution=resolucao).original
                 menor, maior = figura.convert("L").getextrema()
@@ -106,6 +138,7 @@ def ler(dados: bytes, limite_paginas: int, min_caracteres: int, lado_max: int,
                 "texto": texto,
                 "imagem_png_b64": imagem,
                 "em_branco": em_branco,
+                "texto_sobreposto": sobreposto,
                 "tabelas_linhas": _tabelas(pagina),
                 "tabelas_texto": _tabelas(pagina, {"vertical_strategy": "text", "horizontal_strategy": "text"}),
             })

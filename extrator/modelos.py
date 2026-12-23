@@ -25,6 +25,7 @@ class Pagina(BaseModel):
     texto: str = ""
     imagem_png_b64: str | None = None
     em_branco: bool = False
+    texto_sobreposto: bool = False  # números diferentes no mesmo lugar (preço colado sobre outro): vai como imagem
     tabelas_linhas: list[list[list[str]]] = Field(default_factory=list)
     tabelas_texto: list[list[list[str]]] = Field(default_factory=list)
 

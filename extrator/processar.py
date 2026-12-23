@@ -22,7 +22,7 @@ from extrator.mapa import Mapa, Quebra, aplicar, assinatura, mesmas_linhas
 from extrator.modelos import Linha, Pagina, ResultadoArquivo, Revisada
 from extrator.normalizar import fornecedor as chave_fornecedor
 from extrator.normalizar import (Formato, cnpj_confirmado, converter_periodo, converter_preco, data_confirmada,
-                                 detectar_formato, detectar_moeda, encontrar_validade, encontrar_vigencia, texto)
+                                 detectar_formato, detectar_moeda, moedas_citadas, encontrar_validade, encontrar_vigencia, texto)
 from extrator.portao import Recusado, nome_seguro, validar
 
 MOTIVO_DISCORDA = "mapa e IA discordam nesta linha"
@@ -30,6 +30,7 @@ MOTIVO_ERRATA = "preço corrigido por errata"
 MOTIVO_FORA_DE_CONTEXTO = "página marcada como fora de contexto"
 MOTIVO_NAO_E_TABELA = "o documento pode não ser uma tabela de preços de fornecedor"
 MOTIVO_SEM_MOEDA = "moeda não identificada no documento"
+MOTIVO_RISCADO = "item ou preço riscado no documento"
 ALERTA_SEM_MOEDA = "moeda não identificada: preencha a coluna Moeda antes de aprovar"
 RECUSA_NAO_E_TABELA = "Este arquivo não parece ser uma tabela de preços de fornecedor."
 RECUSA_SEM_PRECOS = "Não encontrei preços neste arquivo."
@@ -229,24 +230,31 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
     fim = _data(ext.valida_ate, documento, encontrar_validade(documento), bool(com_imagem), "validade", r.alertas,
                 fim=True)
     # o sinal no texto vale mais; sem ele, a moeda que a IA indicar (imagem, país do fornecedor); senão, a pessoa diz
-    no_texto = detectar_moeda([p.texto for p in paginas])
-    moeda = no_texto or ext.moeda
-    if moeda is None:
+    # a linha pode ter moeda própria (coluna "FOB US$" numa tabela em reais), com o formato de número dela
+    textos = [p.texto for p in paginas]
+    moeda_doc = detectar_moeda(textos) or ext.moeda
+    moeda_de = lambda l: l.moeda or moeda_doc
+    moedas = {moeda_de(l) for l in ext.linhas}
+    formatos = {m: detectar_formato([l.preco_texto for l in ext.linhas if moeda_de(l) == m])
+                for m in moedas if m and m != moeda_doc}
+    formato_de = lambda l: formatos.get(moeda_de(l), formato)
+    if None in moedas:
         r.alertas.append(ALERTA_SEM_MOEDA)
-    elif moeda != "BRL":
-        origem = "" if no_texto else " (indicada pela IA, sem sinal de moeda no texto)"
-        r.alertas.append(f"preços em {moeda}{origem}: a planilha não converte moeda")
+    citadas = moedas_citadas(textos)
+    for m in sorted(moedas - {None, "BRL"}):
+        origem = "" if m in citadas else " (indicada pela IA, sem sinal de moeda no texto)"
+        r.alertas.append(f"preços em {m}{origem}: a planilha não converte moeda")
     fornecedor = ext.fornecedor.strip()
     forn_chave = ctx.base.resolver_fornecedor(fornecedor, ext.cnpj)
     linhas = []
     for l in ext.linhas:
         linha = Linha(fornecedor=fornecedor, cnpj=ext.cnpj, codigo=_limpo(l.codigo), produto=l.produto.strip(),
                       variacao=_limpo(l.variacao), unidade=_limpo(l.unidade),
-                      preco=converter_preco(l.preco_texto, formato), preco_texto=l.preco_texto, moeda=moeda,
+                      preco=converter_preco(l.preco_texto, formato_de(l)), preco_texto=l.preco_texto, moeda=moeda_de(l),
                       vigencia=inicio, pagina=l.pagina, arquivo=r.arquivo,
                       observacao=_limpo(l.observacao))
         if l.promocao_ate:
-            _promocao(linha, l, documento, l.pagina in com_imagem, formato, agora.date())
+            _promocao(linha, l, documento, l.pagina in com_imagem, formato_de(l), agora.date())
         if l.pagina in ext.com_instrucao:
             linha.marcar(MOTIVO_INSTRUCAO)
         if l.corrigido_por_errata:
@@ -255,13 +263,15 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
             linha.marcar(f"documento inconsistente: {l.inconsistencia.strip()}")
         if l.pagina in ext.fora_de_contexto:
             linha.marcar(MOTIVO_FORA_DE_CONTEXTO)
-        if moeda is None:
+        if linha.moeda is None:
             linha.marcar(MOTIVO_SEM_MOEDA)
+        if l.riscado:
+            linha.marcar(MOTIVO_RISCADO)
         if not ext.e_tabela:
             linha.marcar(MOTIVO_NAO_E_TABELA)
         linhas.append(linha)
     linhas, r.descartadas = deduplicar(linhas, forn_chave)
-    conferir(linhas, paginas, formato, forn_chave)
+    conferir(linhas, paginas, formato, forn_chave, formatos)
     if fim is not None and fim < agora.date():
         vencida = f"tabela vencida em {fim:%d/%m/%Y}"
         for linha in linhas:
@@ -270,6 +280,8 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
     numeros = {p.numero for p in paginas}
     r.alertas.extend(f"página {n} não foi lida como tabela de preços: confira se há preços nela"
                      for n in sorted(set(ext.fora_de_contexto)) if n in numeros)
+    r.alertas.extend(f"página {p.numero} tem números sobrepostos (preço colado sobre outro): lida pela imagem; confira"
+                     for p in paginas if p.texto_sobreposto)
     r.alertas.extend(f"página {n} tem texto com cara de instrução"
                      for n in sorted(set(ext.com_instrucao)) if n in numeros)
     for linha in linhas:

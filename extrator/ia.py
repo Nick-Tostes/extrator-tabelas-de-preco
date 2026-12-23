@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from extrator import config
 from extrator.modelos import Pagina
@@ -63,6 +63,12 @@ class LinhaIA(BaseModel):
     preco_normal_texto: str | None = None
     promocao_ate: str | None = None
     inconsistencia: str | None = None
+    moeda: Literal["BRL", "USD", "EUR"] | None = Field(
+        None, description="A moeda deste preço só quando ela difere da moeda do documento, como numa coluna "
+        "'FOB US$' de uma tabela em reais; nulo quando é a do documento.")
+    riscado: bool = Field(
+        False, description="Verdadeiro quando o item ou o preço está riscado no documento. Preço riscado não vale: "
+        "use o preço novo escrito ao lado; sem preço novo, preco_texto vazio.")
 
 
 class RespostaIA(BaseModel):

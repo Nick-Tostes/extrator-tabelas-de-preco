@@ -35,7 +35,7 @@ def _nome_mes(grupo: str) -> str:
 
 # Em texto normalizado (sem acento, "1º" vira "1o"). A ordem vale: no mesmo ponto, ganha a primeira forma.
 _DATAS = {
-    "dma": r"(?<!\d)(?P<d>\d{2})/(?P<m>\d{2})/" + _ANO,                                       # 08/11/2026
+    "dma": r"(?<!\d)(?<!\d\.)(?P<d>\d{2})(?P<s>[/.])(?P<m>\d{2})(?P=s)(?P<a>(?:19|20)\d{2}|\d{2})(?!\d|\.\d)",  # 08/11/2026, 15.02.27
     "amd": r"(?<![\d.])(?P<a>(?:19|20)\d{2})(?P<s>[.-])(?P<m>\d{2})(?P=s)(?P<d>\d{2})(?![\d.])",  # 2026.11.08
     "d_mes_a": r"(?<!\d)(?P<d>\d{1,2})(?:\s+de\s+|[\s-]+)" + _nome_mes("m") + r"(?:\s+de\s+|[\s,-]+)" + _ANO,
     "mes_d_a": _nome_mes("m") + r"\s+(?P<d>\d{1,2})(?:st|nd|rd|th)?,?\s+" + _ANO,                 # Jan 15, 2027
@@ -109,9 +109,21 @@ def cnpj_confirmado(cnpj: str | None, paginas) -> str | None:
 SEPARADOR_PARTES = re.compile(r"\s*[/·|;]\s*|,\s+|\s+[-–—]\s+")
 
 
+_DIMENSAO = re.compile(r"\d\s*(?:cm|mm|m)?\s*[x×*]\s*\d")
+
+
+def medida(parte: str) -> str:
+    """Medida de dois números ou mais sem unidade, espaço nem diferença entre x, × e *:
+    "210 × 90 × 80 cm" e "210x90x80" são a mesma. Outro texto fica como está."""
+    if not _DIMENSAO.search(parte):
+        return parte
+    parte = re.sub(r"(?<=\d)\s*(?:cm|mm|m)(?![a-z])", "", parte)
+    return re.sub(r"(?<=\d)\s*[x×*]\s*(?=\d)", "x", parte)
+
+
 def _variacao(variacao: str | None) -> str:
     """As partes da variação em ordem fixa: o separador e a ordem que a IA escolheu não mudam o item."""
-    return " / ".join(sorted(p for p in (texto(v) for v in SEPARADOR_PARTES.split(variacao or "")) if p))
+    return " / ".join(sorted(p for p in (medida(texto(v)) for v in SEPARADOR_PARTES.split(variacao or "")) if p))
 
 
 def chave(fornecedor_chave: str, codigo: str | None, produto: str, variacao: str | None) -> str:
@@ -119,6 +131,11 @@ def chave(fornecedor_chave: str, codigo: str | None, produto: str, variacao: str
     if codigo and texto(codigo):
         return f"{fornecedor_chave}|c|{texto(codigo)}|{_variacao(variacao)}"
     return f"{fornecedor_chave}|p|{texto(produto)}|{_variacao(variacao)}"
+
+
+def moedas_citadas(textos: list[str]) -> set[str]:
+    junto = texto(" ".join(textos))
+    return {moeda for moeda, p in _MOEDAS.items() if p.search(junto)}
 
 
 def detectar_moeda(textos: list[str]) -> Moeda | None:
@@ -199,7 +216,8 @@ def _valor(m: re.Match, fim: bool) -> date | None:
 
     try:
         if forma in ("dma", "amd"):
-            return date(int(g("a")), int(g("m")), int(g("d")))
+            ano = int(g("a"))
+            return date(ano + 2000 if ano < 100 else ano, int(g("m")), int(g("d")))
         if forma in ("d_mes_a", "mes_d_a"):
             return date(int(g("a")), _NUMERO_DO_MES[g("m")], int(g("d")))
         ano = int(g("a"))

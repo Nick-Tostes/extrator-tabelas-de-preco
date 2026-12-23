@@ -3,7 +3,7 @@ import pytest
 from extrator import config, leitura
 from extrator.leitura import ler_paginas
 from extrator.portao import Recusado, validar
-from fabrica.pdfs import CABECALHO, pdf_em_branco, pdf_escaneado, pdf_linhas, pdf_paginas, pdf_senha
+from fabrica.pdfs import CABECALHO, pdf_em_branco, pdf_escaneado, pdf_linhas, pdf_paginas, pdf_senha, pdf_sobreposto
 
 
 def _ler(dados):
@@ -88,3 +88,14 @@ def test_prazo_por_pagina_estoura_dentro_do_processo_de_leitura(monkeypatch):
     monkeypatch.setattr(leitura, "teto_leitura", lambda: 60)  # o pai espera: quem encerra é o filho
     with pytest.raises(Recusado, match="passou do tempo limite"):
         _ler(pdf_paginas(200))
+
+
+def test_texto_desenhado_duas_vezes_sai_uma_vez():
+    pagina = _ler(pdf_sobreposto(dobrado=True))[0]
+    assert "LC-01" in pagina.texto and "168,90" in pagina.texto and "LLCC" not in pagina.texto
+    assert pagina.imagem_png_b64 is None and not pagina.texto_sobreposto
+
+
+def test_numeros_sobrepostos_mandam_a_pagina_como_imagem():
+    pagina = _ler(pdf_sobreposto())[0]
+    assert pagina.texto_sobreposto and pagina.imagem_png_b64

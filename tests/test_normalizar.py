@@ -214,3 +214,18 @@ def test_detectar_moeda_pelo_sinal_ou_pelo_nome():
     assert n.detectar_moeda(["R$ 189,90 e R$ 10,00; frete US$ 5"]) == "BRL"
     assert n.detectar_moeda(["Valores em euros, sem IVA"]) == "EUR"
     assert n.detectar_moeda(["Preço 189,90"]) is None
+
+
+def test_chave_padroniza_a_medida():
+    formas = ["210 × 90 × 80", "210 x 90 x 80 cm", "210x90x80", "210 * 90 * 80 cm", "210 cm x 90 cm x 80 cm"]
+    assert {n.chave("f", "LS-01", "Sofá", v) for v in formas} == {"f|c|ls-01|210x90x80"}
+    assert n.chave("f", "A", "Painel", "15 mm") != n.chave("f", "A", "Painel", "18 mm")
+    assert n.chave("f", "A", "Painel", "15 mm") == "f|c|a|15mm"  # medida de um número só fica como está
+
+
+def test_ano_com_dois_digitos():
+    assert n.converter_periodo("15.02.27") == date(2027, 2, 15)
+    assert n.converter_periodo("15/02/27") == date(2027, 2, 15)
+    assert n.converter_periodo("15.02.2027") == date(2027, 2, 15)
+    assert n.encontrar_vigencia("Tabela para revenda – vigência a partir de 15.02.27") == date(2027, 2, 15)
+    assert n.data_confirmada("15/02/2027", "vigência a partir de 15.02.27") == date(2027, 2, 15)

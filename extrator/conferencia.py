@@ -7,7 +7,7 @@ from decimal import Decimal
 from statistics import median
 
 from extrator.modelos import Linha, Pagina
-from extrator.normalizar import (_TOKEN, SEPARADOR_PARTES, Formato, chave, converter_preco, parece_preco,
+from extrator.normalizar import (_TOKEN, SEPARADOR_PARTES, Formato, chave, converter_preco, medida, parece_preco,
                                  separador_suspeito, texto)
 
 MOTIVO_CONFLITO_ARQUIVO = "conflito: mesmo item com dois preços neste arquivo"
@@ -16,6 +16,7 @@ FOLGA_COLUNA = 2  # caracteres de folga para dois números estarem na mesma colu
 MOTIVO_IMAGEM = "lido de imagem, sem texto para confirmar"
 MOTIVO_POSICAO = "preço não confirmado na mesma linha do item"
 MOTIVO_SEM_PRECO = "sem preço no documento"
+MOTIVO_NAO_LIDO = "preço não lido no documento"  # a IA não conseguiu ler: prioridade alta
 MOTIVO_SEPARADOR = "separador decimal ambíguo ou de outro formato: confira se é milhar ou centavo"
 MOTIVO_FORA_DO_PADRAO = "valor fora do padrão das outras variações do produto"
 
@@ -76,10 +77,13 @@ def _minusculo(linha: str) -> str:
 
 def _padrao(valor: str) -> re.Pattern | None:
     """Acha o valor normalizado numa linha em minúsculas, com ou sem espaço entre os caracteres."""
-    chars = [c for c in texto(valor) if not c.isspace()]
+    normal = texto(valor)
+    padrao = medida(normal)  # "210 × 90 × 80 cm" se acha em "210 x 90 x 80"
+    chars = [c for c in padrao if not c.isspace()]
     if not chars:
         return None
-    return re.compile(r"(?<![a-z0-9])" + r"\s*".join(map(re.escape, chars)) + r"(?![a-z0-9])")
+    partes = ["[x×*]" if c == "x" and padrao != normal else re.escape(c) for c in chars]
+    return re.compile(r"(?<![a-z0-9])" + r"\s*".join(partes) + r"(?![a-z0-9])")
 
 
 def _precos(linha: str, formato: Formato, codigos: set[str]) -> list[tuple[int, int, Decimal]]:
@@ -256,7 +260,7 @@ def _fora_do_padrao(linhas: list[Linha]) -> None:
     grupos = defaultdict(list)
     for linha in linhas:
         if linha.preco is not None:
-            grupos[(texto(linha.produto), texto(linha.codigo))].append(linha)
+            grupos[(texto(linha.produto), texto(linha.codigo), linha.moeda)].append(linha)
     for grupo in grupos.values():
         if len(grupo) < 3:
             continue
@@ -266,11 +270,15 @@ def _fora_do_padrao(linhas: list[Linha]) -> None:
                 linha.marcar(MOTIVO_FORA_DO_PADRAO)
 
 
-def conferir(linhas: list[Linha], paginas: list[Pagina], formato: Formato, forn_chave: str) -> None:
+def conferir(linhas: list[Linha], paginas: list[Pagina], formato: Formato, forn_chave: str,
+             formatos: dict[str, Formato] | None = None) -> None:
+    """`formatos`: o formato do número de cada moeda que não segue o do documento (tabela com duas moedas)."""
     por_numero = {p.numero: p for p in paginas}
     codigos = {texto(l.codigo): _padrao(l.codigo) for l in linhas if _padrao(l.codigo or "")}
     texto_linhas = {p.numero: [_minusculo(t) for t in p.texto.splitlines()] for p in paginas}
-    precos_linhas = {n: [_precos(t, formato, set(codigos)) for t in ts] for n, ts in texto_linhas.items()}
+    formato_da = lambda linha: (formatos or {}).get(linha.moeda, formato)
+    precos_por_formato = {f: {n: [_precos(t, f, set(codigos)) for t in ts] for n, ts in texto_linhas.items()}
+                          for f in {formato, *(formatos or {}).values()}}
     posicoes = {n: [_codigos_na_linha(t, codigos) for t in ts] for n, ts in texto_linhas.items()}
     suspeitas = {p.numero for p in paginas if tem_instrucao(p.texto)}
     rotulos = defaultdict(set)  # partes das variações da página: os rótulos que um cabeçalho pode ter
@@ -282,11 +290,14 @@ def conferir(linhas: list[Linha], paginas: list[Pagina], formato: Formato, forn_
 
     for linha in linhas:
         pagina = por_numero.get(linha.pagina)
-        if linha.preco is None and not re.search(r"[1-9]", linha.preco_texto or ""):
+        precos_linhas = precos_por_formato[formato_da(linha)]
+        if linha.preco is None and not (linha.preco_texto or "").strip():
+            linha.marcar(MOTIVO_NAO_LIDO)
+        elif linha.preco is None and not re.search(r"[1-9]", linha.preco_texto or ""):
             linha.marcar(f"{MOTIVO_SEM_PRECO}: '{linha.preco_texto}'")
         elif linha.preco is None:
             linha.marcar(f"preço ilegível: '{linha.preco_texto}'")
-        elif separador_suspeito(linha.preco_texto, formato):
+        elif separador_suspeito(linha.preco_texto, formato_da(linha)):
             linha.marcar(MOTIVO_SEPARADOR)
         if pagina is None:
             linha.marcar(f"página {linha.pagina} não existe no arquivo")

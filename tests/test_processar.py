@@ -480,3 +480,24 @@ def test_sem_moeda_no_texto_nem_na_ia_fica_em_branco_para_conferir(ctx):
     assert all(MOTIVO_SEM_MOEDA in l.motivos and prioridade(l) == "alta" for l in r.linhas)
     assert ALERTA_SEM_MOEDA in r.alertas
 
+
+
+def test_moeda_por_linha_com_o_formato_da_moeda(ctx):
+    from extrator.ia import LinhaIA
+    ctx.ia.linhas = linhas_ia(ITENS) + [LinhaIA(codigo="MS-1001", produto="Painel MDF Branco", variacao="15 mm FOB",
+                                               preco_texto="1,650", moeda="USD", pagina=1)]
+    r = processar_arquivo("m.pdf", pdf_linhas(), ctx, AGORA)
+    fob = r.linhas[-1]
+    assert fob.moeda == "USD" and fob.preco == Decimal("1650")
+    assert {l.moeda for l in r.linhas[:-1]} == {"BRL"}
+    assert any(a.startswith("preços em USD") for a in r.alertas)
+
+
+def test_item_riscado_vai_para_conferir_com_prioridade_alta(ctx):
+    from extrator.conferencia import prioridade
+    from extrator.processar import MOTIVO_RISCADO
+    linhas = linhas_ia(ITENS)
+    linhas[0] = linhas[0].model_copy(update={"riscado": True})
+    ctx.ia.linhas = linhas
+    r = processar_arquivo("r.pdf", pdf_linhas(), ctx, AGORA)
+    assert MOTIVO_RISCADO in r.linhas[0].motivos and prioridade(r.linhas[0]) == "alta"

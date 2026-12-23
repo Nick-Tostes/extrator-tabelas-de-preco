@@ -198,3 +198,17 @@ def test_aprovar_recusa_linha_ok_sem_moeda_e_nao_grava_nada(base):
     with pytest.raises(ValueError, match="Moeda"):
         base.aprovar("s1", QUANDO, revisao={1: Revisada(Decimal("189.90"), "BRL"), 2: Revisada(Decimal("189.90"), None)})
     assert base.vigentes() == [] and base.buscar(sha="s1").aprovado_em is None
+
+
+def test_codigo_unico_casa_mesmo_com_a_variacao_escrita_de_outro_jeito(base):
+    _aprovado(base, [_linha(codigo="LS-01", variacao="210 × 90 × 80")], "s1")
+    novo = _linha(codigo="LS-01", variacao="Tecido 210 × 90 × 80", preco="199.90", vigencia=date(2027, 1, 1))
+    r = _aprovado(base, [novo], "s2")
+    assert [m.classificacao for m in r.mudancas] == ["alterado"]
+    assert len(base.vigentes()) == 1 and base.vigentes()[0].preco == Decimal("199.90") and _versoes(base) == 2
+
+
+def test_codigo_com_varias_variacoes_nao_casa_so_pelo_codigo(base):
+    _aprovado(base, [_linha(codigo="A1", variacao="Branco"), _linha(codigo="A1", variacao="Preto", preco="199.90")], "s1")
+    r = _aprovado(base, [_linha(codigo="A1", variacao="Cinza", preco="209.90", vigencia=date(2027, 1, 1))], "s2")
+    assert sorted(m.classificacao for m in r.mudancas) == ["novo", "sumiu", "sumiu"]
