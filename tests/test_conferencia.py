@@ -456,3 +456,10 @@ def test_em_reais_tres_casas_nao_e_separador_suspeito():
     linha.moeda = "BRL"
     conferir([linha], [pagina], "br", "f", moeda="BRL")
     assert linha.motivos == []
+
+
+def test_deduplicar_nao_junta_o_mesmo_item_em_dois_tamanhos():
+    grande, pequeno, igual = _linha(), _linha(), _linha()
+    grande.medidas, pequeno.medidas, igual.medidas = "220 × 95 × 80", "180 × 95 × 80", "220x95x80"
+    saida, descartadas = deduplicar([grande, pequeno, igual], "f")
+    assert saida == [grande, pequeno] and descartadas == 1

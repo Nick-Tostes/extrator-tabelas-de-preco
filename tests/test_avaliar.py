@@ -209,3 +209,27 @@ def test_gabarito_antigo_nao_conta_medidas_nem_material():
     c = avaliar.comparar_casos([_lc("A1", "Painel", "15 mm", "10")],
                                [_esp("A1", "Painel", "15 mm", Decimal("10"), Decimal("10"))])
     assert (c["medidas_esperadas"], c["material_esperado"]) == (0, 0)
+
+
+def test_gabarito_com_colunas_novas_de_nome_parecido_e_numero_em_texto(tmp_path):
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Preços"
+    ws.append(["Arquivo", "Página", "Código", "Produto", "Variação", "Grade", "Medidas", "Largura cm",
+               "Profundidade (cm)", "Altura", "Unidade", "Moeda", "Preço impresso", "Preço correto", "Situação", "Observação"])
+    ws.append(["a.pdf", 1, "S1", "Sofá", "2 lugares, Linho", "Grade 1", "180,5 × 95 × 80", "180,5", 95, 80, "un", "BRL",
+               10, 10, "ok", None])
+    ws.append(["a.pdf", 1, "M1", "Mesa", "Freijó", "—", None, None, None, None, "un", "BRL", 8, 8, "ok", None])
+    wb.save(tmp_path / "g.xlsx")
+    s1, m1 = avaliar.ler_gabarito_xlsx(tmp_path / "g.xlsx")["a.pdf"]
+    assert (s1["grade"], s1["largura"], s1["profundidade"], s1["altura"]) == ("Grade 1", Decimal("180.5"), 95, 80)
+    assert (m1["grade"], m1["largura"]) == (None, None)
+
+
+def test_gabarito_so_com_algumas_colunas_de_medida_nao_quebra():
+    e = {**_esp("S1", "Sofá", "2 lugares", Decimal("10"), Decimal("10")), "largura": Decimal(180)}
+    linha = _lc("S1", "Sofá", "2 lugares", "10")
+    linha.largura = Decimal(180)
+    c = avaliar.comparar_casos([linha], [e])
+    assert (c["medidas_certas"], c["medidas_esperadas"]) == (1, 1)

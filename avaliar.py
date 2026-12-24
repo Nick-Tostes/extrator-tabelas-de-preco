@@ -66,12 +66,30 @@ def comparar(linhas: list[Linha], gabarito: list[tuple[str, str, Decimal]]) -> C
     return c
 
 
+def _texto_gabarito(v) -> str | None:
+    v = str(v).strip() if v is not None else ""
+    return None if v in ("", "-", "—", "–") else v
+
+
+def _numero_gabarito(v) -> Decimal | None:
+    if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool):
+        return Decimal(str(v))
+    v = _texto_gabarito(v)
+    try:
+        return Decimal(v.replace(",", ".")) if v else None
+    except ArithmeticError:
+        return None
+
+
 def ler_gabarito_xlsx(caminho: Path) -> dict[str, list[dict]]:
     """Linhas da aba "Preços", agrupadas por arquivo."""
     linhas = list(openpyxl.load_workbook(caminho, data_only=True)["Preços"].iter_rows(values_only=True))
     cabecalho = linhas[0]
-    colunas_novas = {"grade": "Grade do fornecedor", "largura": "Largura (cm)", "profundidade": "Profundidade (cm)",
-                     "altura": "Altura (cm)"}  # gabarito dos testes de medidas e material
+    colunas_novas = {}  # gabarito dos testes de medidas e material: "Grade do fornecedor", "Largura (cm)"...
+    for nome in cabecalho:
+        k = next((k for k in ("grade", "largura", "profundidade", "altura") if texto(nome or "").startswith(k)), None)
+        if k and k not in colunas_novas:
+            colunas_novas[k] = nome
     por_arquivo: dict[str, list[dict]] = {}
     for valores in linhas[1:]:
         l = dict(zip(cabecalho, valores))
@@ -80,9 +98,9 @@ def ler_gabarito_xlsx(caminho: Path) -> dict[str, list[dict]]:
         preco = lambda v: None if v in (None, "") else Decimal(str(v))
         por_arquivo.setdefault(l["Arquivo"], []).append({
             "codigo": l["Código"], "produto": l["Produto"] or "", "variacao": l["Variação"] or "",
-            "medidas": l["Medidas"] or "", "impresso": preco(l["Preço impresso"]),
+            "medidas": l.get("Medidas") or "", "impresso": preco(l["Preço impresso"]),
             "preco": preco(l["Preço correto"]), "situacao": l.get("Situação") or "", "obs": l.get("Observação") or "",
-            **{k: (l[c] or None) if k == "grade" else preco(l[c]) for k, c in colunas_novas.items() if c in cabecalho}})
+            **{k: _texto_gabarito(l[c]) if k == "grade" else _numero_gabarito(l[c]) for k, c in colunas_novas.items()}})
     return por_arquivo
 
 
@@ -175,7 +193,7 @@ def comparar_casos(linhas: list[Linha], esperadas: list[dict], hoje: date | None
     for i, linha in enumerate(linhas):
         if i in casadas:
             continue
-        palavras = _palavras(linha.produto, linha.variacao_exibida)
+        palavras = _palavras(linha.produto, linha.variacao_exibida, linha.medidas)
         pontos = [(_jaccard(palavras, _palavras(e["produto"], e["variacao"], e["medidas"])), j)
                   for j, e in enumerate(esperadas) if j not in usadas
                   and not (linha.codigo and e["codigo"] and texto(linha.codigo) != texto(e["codigo"]))]
@@ -208,7 +226,7 @@ def comparar_casos(linhas: list[Linha], esperadas: list[dict], hoje: date | None
     for e in esperadas:  # só no gabarito com as colunas novas; linha que não casou conta como errada
         linha = da_esperada.get(id(e))
         if "largura" in e:
-            esperado = tuple(e[k] for k in _DIMENSOES)
+            esperado = tuple(e.get(k) for k in _DIMENSOES)
             obtido = tuple(getattr(linha, k) for k in _DIMENSOES) if linha else (None,) * 3
             if any(esperado) or any(obtido):
                 c["medidas_esperadas"] += 1

@@ -318,3 +318,79 @@ def test_codigo_da_legenda_na_variacao():
 def test_dois_codigos_na_mesma_variacao():
     legendas = [("AC01", "Freijó natural"), ("Grade 2", "Bouclé")]
     assert n.trocar_codigos("AC01, Grade 2", legendas) == ("Freijó natural, Bouclé", ["AC01", "Grade 2"])
+
+
+@pytest.mark.parametrize("medidas, pagina", [
+    ("Ø 50 cm", "Pufe redondo Ø 50 cm 1.240,00 e Mesa 180 × 90 × 76 cm"),
+    ("180x95x80cm", "JAT-01 Sofá 180 × 95 × 80 cm 9.870,00"),
+    ("⌀ 45 × 55", "Mesa lateral Ø 45 × 55 cm"),
+    ("L 180 × P 95 × A 80", "Sofá L 180 x P 95 x A 80 cm"),
+    ("220 × 95 × 80", "SF-02: 220 × 95 × 80. SF-03: 250 × 95 × 80."),
+])
+def test_medidas_no_texto_com_grafias_diferentes(medidas, pagina):
+    assert n.medidas_no_texto(medidas, pagina)
+
+
+def test_medidas_no_texto_nao_aceita_numero_diferente():
+    assert not n.medidas_no_texto("Ø 55 cm", "Pufe redondo Ø 50 cm 1.240,00")
+    assert not n.medidas_no_texto("180 × 95", "Sofá 180 × 95 × 80")  # "180x95" está em "180x95x80"? não vale pedaço
+    assert not n.medidas_no_texto("80 × 95", "Sofá 180 × 95 × 80")
+
+
+@pytest.mark.parametrize("bruto, ordem, esperado", [
+    ("180 × 95 × 80 cm", "LxPxA", cm(180, 95, 80)),
+    ("L=180 P=95 A=80 cm", None, cm(180, 95, 80)),
+])
+def test_medidas_em_cm_ordem_colada_e_rotulo_com_igual(bruto, ordem, esperado):
+    assert n.medidas_em_cm(bruto, ordem) == esperado
+
+
+# revisão: entradas que derrubavam o arquivo ou davam número errado em silêncio
+@pytest.mark.parametrize("bruto, ordem, unidade", [
+    ("1.800,5 x 950 x 800 mm", "L x P x A", None),
+    ("180 x 95 x 80 cm - ref 1.2.3", "L x P x A", None),
+    ("v2.0.1 180x95x80 cm", "L x P x A", None),
+    ("180 × 95 × 80", "L × P × A", "in meters"),  # "in meters" é metro, não polegada
+])
+def test_medidas_que_nao_da_para_ler_nao_derrubam_nem_chutam(bruto, ordem, unidade):
+    resultado = n.medidas_em_cm(bruto, ordem, unidade)
+    assert resultado == (None, None, None) or resultado == cm(18000, 9500, 8000)
+
+
+@pytest.mark.parametrize("bruto, ordem, esperado", [
+    ("1,800 x 950 x 800 mm", "W x D x H", cm(180, 95, 80)),  # milhar americano em mm
+    ("D 120 x A 75 cm", None, cm(120, 120, 75)),  # D em português é diâmetro
+    ("W 72 x D 36 x H 30 in", None, cm("182.88", "91.44", "76.2")),  # D em inglês é profundidade
+    ("∅ 50 cm", None, cm(50, 50, None)),
+    ("180 × 95 × 80 cm", "Medidas (cm) L × P × A", cm(180, 95, 80)),
+    ("180 × 95 × 80 cm", "L × P × A (cm)", cm(180, 95, 80)),
+    ("180 × 95 × 80 cm", "Largura/Profundidade/Altura", cm(180, 95, 80)),
+])
+def test_medidas_rotulos_e_ordens_da_revisao(bruto, ordem, esperado):
+    assert n.medidas_em_cm(bruto, ordem) == esperado
+
+
+def test_ordem_e_unidade_so_valem_se_o_documento_declarar():
+    doc = "Medidas em centímetros (largura × profundidade × altura). Sofá 180 × 95 × 80"
+    assert n.unidade_e_ordem_no_texto("L × P × A", "cm", doc) == ("L × P × A", "cm")
+    assert n.unidade_e_ordem_no_texto("L × P × A", "mm", doc) == ("L × P × A", None)
+    assert n.unidade_e_ordem_no_texto("L × P × A", "cm", "Sofá Lyon 180 x 95 x 80 R$ 5.000,00") == (None, None)
+
+
+def test_medidas_no_texto_revisao():
+    assert not n.medidas_no_texto("80 × 95 × 80", "Sofá 180 × 95 × 80 9.870,00")
+    assert not n.medidas_no_texto("180 × 95 × 8", "Sofá 180 × 95 × 80 9.870,00")
+    assert n.medidas_no_texto("180 x 95 x 80", "Sofá | 180 | 95 | 80 | 9.870,00".replace("|", ""))  # colunas
+    assert n.medidas_no_texto("1800 x 950 mm", "Painel 1.800 x 950 mm")
+
+
+def test_unidade_das_medidas_tem_de_estar_no_documento():
+    assert n.unidade_no_texto("180 × 95 × 80 cm", "Medidas em cm\n...\nSofá 180 × 95 × 80")
+    assert n.unidade_no_texto("180 × 95 × 80", "Sofá 180 × 95 × 80")
+    assert not n.unidade_no_texto("1800 × 950 cm", "Painel 1800 × 950 mm")
+
+
+def test_codigo_que_e_palavra_comum_nao_troca_no_meio_e_troca_todas_as_vezes():
+    legenda = [("Couro", "Couro bovino legítimo"), ("Grade 1", "Linho")]
+    assert n.trocar_codigos("Couro sintético", legenda) is None
+    assert n.trocar_codigos("Grade 1 / Grade 1", legenda) == ("Linho / Linho", ["Grade 1"])

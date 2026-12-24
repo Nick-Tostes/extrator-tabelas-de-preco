@@ -22,9 +22,10 @@ from extrator.leitura import ler_paginas
 from extrator.mapa import Mapa, Quebra, aplicar, assinatura, mesmas_linhas
 from extrator.modelos import Condicao, Linha, Pagina, ResultadoArquivo, Revisada
 from extrator.normalizar import fornecedor as chave_fornecedor
-from extrator.normalizar import (Formato, cnpj_confirmado, converter_periodo, converter_preco, data_confirmada,
+from extrator.normalizar import (Formato, _grafia_de_medida, cnpj_confirmado, converter_periodo, converter_preco, data_confirmada,
                                  detectar_formato, detectar_moeda, moedas_citadas, encontrar_validade, encontrar_vigencia,
-                                 medidas_em_cm, medidas_no_texto, texto, trecho_de_data, trocar_codigos)
+                                 medidas_em_cm, medidas_no_texto, texto, trecho_de_data, trocar_codigos,
+                                 unidade_e_ordem_no_texto, unidade_no_texto)
 from extrator.portao import Recusado, nome_seguro, validar
 
 MOTIVO_DISCORDA = "mapa e IA discordam nesta linha"
@@ -191,6 +192,9 @@ def _extrair(paginas: list[Pagina], formato: Formato, ctx: Contexto, r: Resultad
             linhas_mapa = []
         if mesmas_linhas(linhas_mapa, res.linhas, formato):
             mapa.pendentes[r.sha256] = len(res.linhas)
+            # a edição nova pode mudar a legenda ou a unidade: o mapa guarda as da leitura mais recente
+            mapa.ordem_medidas, mapa.unidade_medidas, mapa.legendas = (res.ordem_medidas, res.unidade_medidas,
+                                                                       res.legendas)
             ctx.mapas.salvar(mapa)
             r.mapa_id, r.estado_mapa = mapa.id, mapa.descricao_estado()
             return extracao
@@ -257,23 +261,32 @@ def _saida_de_linha(linha: Linha, documento: str, com_imagem: bool, hoje) -> Non
         linha.vigencia_fim = min(filter(None, [linha.vigencia_fim, fim]))
 
 
-def _medidas(linha: Linha, l: LinhaIA, ext: _Extracao, texto_pagina: str, com_imagem: bool) -> None:
-    """Medidas como estão no PDF e, se estiverem na página, em cm por coluna. Página de imagem não tem texto
-    para conferir: a linha já vai para conferir pela leitura de imagem."""
+def _medidas(linha: Linha, l: LinhaIA, ext: _Extracao, confirmadas: tuple[str | None, str | None],
+             documento: str, texto_pagina: str, com_imagem: bool) -> None:
+    """Medidas como estão no PDF e, se estiverem na página, em cm por coluna. A ordem e a unidade só valem se
+    o documento as declarar. Página de imagem não tem texto para conferir: vale o que a IA leu, e a linha já
+    vai para conferir pela leitura de imagem."""
     linha.medidas = _limpo(l.medidas)
     if linha.medidas is None:
         return
-    if not com_imagem and not medidas_no_texto(linha.medidas, texto_pagina):
+    if com_imagem:
+        ordem, unidade = ext.ordem_medidas, ext.unidade_medidas
+    elif not medidas_no_texto(linha.medidas, texto_pagina) or not unidade_no_texto(linha.medidas, documento):
         linha.marcar(MOTIVO_MEDIDAS)
         return
-    linha.largura, linha.profundidade, linha.altura = medidas_em_cm(linha.medidas, ext.ordem_medidas,
-                                                                     ext.unidade_medidas)
+    else:
+        ordem, unidade = confirmadas
+    linha.largura, linha.profundidade, linha.altura = medidas_em_cm(linha.medidas, ordem, unidade)
 
 
 def _legendas(ext: _Extracao, paginas: list[Pagina], alertas: list[str]) -> list[tuple[str, str]]:
-    """Os pares código e significado que estão na mesma linha de alguma página. O que não se confirma, ou tem
-    cara de instrução, não troca a variação."""
-    linhas_texto = [texto(t) for p in paginas for t in p.texto.splitlines()]
+    """Os pares em que o significado vem logo depois do código em alguma página ("G1 - Linho", "Grade 1: Couro",
+    mesmo quebrado em duas linhas). O que não se confirma, ou tem cara de instrução, não troca a variação."""
+    corridos = [texto(p.texto) for p in paginas]
+
+    def junto(codigo: str, significado: str) -> bool:
+        c, s = (re.escape(texto(x)) for x in (codigo, significado))
+        return any(re.search(rf"(?<!\w){c}(?!\w)[\W_]{{0,20}}{s}(?!\w)", t) for t in corridos)
     validas: dict[str, tuple[str, str]] = {}
     vistas = set()  # a mesma legenda pode vir em mais de um lote
     for g in ext.legendas:
@@ -283,7 +296,7 @@ def _legendas(ext: _Extracao, paginas: list[Pagina], alertas: list[str]) -> list
         vistas.add((texto(codigo), texto(significado)))
         if texto(codigo) in validas:
             continue
-        if not tem_instrucao(significado) and any(texto(codigo) in t and texto(significado) in t for t in linhas_texto):
+        if not tem_instrucao(significado) and junto(codigo, significado):
             validas[texto(codigo)] = (codigo, significado)
         else:
             alertas.append(f"legenda \"{codigo}: {significado}\" não achada no texto: a variação ficou com o código")
@@ -320,6 +333,7 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
     forn_chave = ctx.base.resolver_fornecedor(fornecedor, ext.cnpj)
     legendas = _legendas(ext, paginas, r.alertas)
     texto_da_pagina = {p.numero: p.texto for p in paginas}
+    medidas_confirmadas = unidade_e_ordem_no_texto(ext.ordem_medidas, ext.unidade_medidas, documento)
     linhas = []
     for l in ext.linhas:
         linha = Linha(fornecedor=fornecedor, cnpj=ext.cnpj, codigo=_limpo(l.codigo), produto=l.produto.strip(),
@@ -327,7 +341,8 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
                       preco=converter_preco(l.preco_texto, formato_de(l)), preco_texto=l.preco_texto, moeda=moeda_de(l),
                       vigencia=inicio, pagina=l.pagina, arquivo=r.arquivo,
                       observacao=_limpo(l.observacao))
-        _medidas(linha, l, ext, texto_da_pagina.get(l.pagina, ""), l.pagina in com_imagem)
+        _medidas(linha, l, ext, medidas_confirmadas, documento, texto_da_pagina.get(l.pagina, ""),
+                 l.pagina in com_imagem)
         trocado = trocar_codigos(linha.variacao, legendas)
         if trocado:
             linha.variacao_material, codigos = trocado
@@ -371,7 +386,8 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
     r.alertas.extend(f"página {n} tem texto com cara de instrução"
                      for n in sorted(set(ext.com_instrucao)) if n in numeros)
     for linha in linhas:
-        if ext.discordantes[(texto(linha.produto), texto(linha.variacao), linha.preco)] > 0:
+        if ext.discordantes[(texto(linha.produto), texto(linha.variacao), _grafia_de_medida(linha.medidas),
+                             linha.preco)] > 0:  # a mesma chave de mapa.assinatura
             linha.marcar(MOTIVO_DISCORDA)
     r.alertas.extend(cobertura(linhas, paginas, formato))
     saem = Counter(l.vigencia_fim for l in linhas if l.vigencia_fim and _SAI_DE_LINHA.search(texto(l.observacao)))

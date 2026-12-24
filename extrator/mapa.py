@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from extrator import config
 from extrator.ia import LegendaIA, LinhaIA
 from extrator.modelos import Pagina
-from extrator.normalizar import Formato, converter_preco, texto
+from extrator.normalizar import Formato, _grafia_de_medida, converter_preco, texto
 
 
 class Quebra(Exception):
@@ -119,7 +119,8 @@ def aplicar(mapa: Mapa, paginas: list[Pagina]) -> list[LinhaIA]:
 
 
 def assinatura(linhas: list[LinhaIA], formato: Formato) -> Counter:
-    return Counter((texto(l.produto), texto(l.variacao), converter_preco(l.preco_texto, formato)) for l in linhas)
+    return Counter((texto(l.produto), texto(l.variacao), _grafia_de_medida(l.medidas),
+                    converter_preco(l.preco_texto, formato)) for l in linhas)
 
 
 def mesmas_linhas(a: list[LinhaIA], b: list[LinhaIA], formato: Formato) -> bool:

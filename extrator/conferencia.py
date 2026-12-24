@@ -7,7 +7,7 @@ from decimal import Decimal
 from statistics import median
 
 from extrator.modelos import Linha, Pagina
-from extrator.normalizar import (_TOKEN, SEPARADOR_PARTES, Formato, chave, converter_preco, medida, parece_preco,
+from extrator.normalizar import (_TOKEN, _grafia_de_medida, SEPARADOR_PARTES, Formato, chave, converter_preco, medida, parece_preco,
                                  separador_suspeito, texto)
 
 MOTIVO_CONFLITO_ARQUIVO = "conflito: mesmo item com dois preços neste arquivo"
@@ -59,10 +59,11 @@ def prioridade(linha: Linha) -> str | None:
 
 
 def deduplicar(linhas: list[Linha], forn_chave: str) -> tuple[list[Linha], int]:
-    """Mesma chave e mesmo preço viram uma linha só."""
+    """Mesma chave, mesmas medidas e mesmo preço viram uma linha só: o mesmo item em dois tamanhos não se junta."""
     vistas, saida = set(), []
     for linha in linhas:
-        k = (chave(forn_chave, linha.codigo, linha.produto, linha.variacao), linha.preco)
+        k = (chave(forn_chave, linha.codigo, linha.produto, linha.variacao), _grafia_de_medida(linha.medidas),
+             linha.preco)
         if k not in vistas:
             vistas.add(k)
             saida.append(linha)

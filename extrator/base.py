@@ -235,7 +235,8 @@ class Base:
 
     def _descrever(self, item: int, linha: Linha) -> None:
         valores = [getattr(linha, c) for c in _DESCRICAO]
-        self.con.execute(f"UPDATE itens SET {', '.join(f'{c} = ?' for c in _DESCRICAO)} WHERE id = ?",
+        # COALESCE: a edição que não trouxe a medida ou não confirmou a legenda não apaga o que já se sabia
+        self.con.execute(f"UPDATE itens SET {', '.join(f'{c} = COALESCE(?, {c})' for c in _DESCRICAO)} WHERE id = ?",
                          [None if v is None else str(v) for v in valores] + [item])
 
     def vigentes(self, hoje: date | None = None) -> list[Linha]:

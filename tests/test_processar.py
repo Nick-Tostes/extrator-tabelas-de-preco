@@ -705,3 +705,38 @@ def test_mapa_aprende_a_coluna_de_medidas_e_guarda_a_legenda(ctx):
     assert [g.codigo for g in mapa.legendas] == ["Grade 1"]
     from extrator.mapa import aplicar
     assert [l.medidas for l in aplicar(mapa, paginas)] == ["180 × 95 × 80", "220 × 95 × 80"]
+
+
+def test_legenda_quebrada_em_duas_linhas_no_pdf_vale(ctx):
+    r = _sofas(ctx, legenda=["Grade 1<br/>Linho misto e algodão", "Grade 2 Bouclé e chenille", LEGENDA[2]])
+    assert r.linhas[0].variacao_exibida == "2 lugares, Linho misto e algodão"
+
+
+def test_legenda_com_significado_longe_do_codigo_nao_vale(ctx):
+    r = _sofas(ctx, legendas=[("Grade 1", "Bouclé e chenille")])  # o par existe, mas com a Grade 2
+    assert r.linhas[0].variacao_exibida == "2 lugares, Grade 1"
+
+
+def test_legenda_com_codigo_e_significado_trocados_nao_vale(ctx):
+    r = _sofas(ctx, legendas=[("Grade 1", "Bouclé e chenille"), ("Grade 2", "Linho misto e algodão")])
+    assert all(l.variacao_material is None for l in r.linhas)
+    assert sum("não achada no texto" in a for a in r.alertas) == 2
+
+
+def test_legenda_de_grade_1_nao_vale_dentro_de_grade_10(ctx):
+    legenda = ["Grade 10 Linho misto e algodão", "Grade 2 Bouclé e chenille", LEGENDA[2]]
+    r = _sofas(ctx, legenda=legenda)
+    assert r.linhas[0].variacao_material is None
+    assert r.linhas[1].variacao_material == "2 lugares, Bouclé e chenille"
+
+
+def test_ordem_que_o_documento_nao_declara_nao_vira_coluna(ctx):
+    r = _sofas(ctx, legenda=LEGENDA[:2] + ["SF-01: 180 × 95 × 80. SF-02: 220 × 95 × 80."])
+    assert [(l.medidas, l.largura, l.altura) for l in r.linhas][2] == ("220 × 95 × 80", None, None)
+    assert all(l.status == "OK" for l in r.linhas)  # a medida está na página: só não há como pôr em colunas
+
+
+def test_unidade_das_medidas_que_o_documento_nao_tem_vai_para_conferir(ctx):
+    from extrator.conferencia import MOTIVO_MEDIDAS
+    r = _sofas(ctx, medidas=("180 × 95 × 80", "180 × 95 × 80", "220 × 95 × 80 mm"))
+    assert MOTIVO_MEDIDAS in r.linhas[2].motivos and r.linhas[2].largura is None

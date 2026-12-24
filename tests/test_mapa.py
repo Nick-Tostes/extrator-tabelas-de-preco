@@ -99,3 +99,10 @@ def test_nao_le_tabela_de_frete_abaixo_da_de_precos_mas_continua_na_pagina_segui
     p1 = Pagina(numero=1, texto="x" * 30, tabelas_linhas=[[CAB, PAINEL], frete])
     p2 = Pagina(numero=2, texto="x" * 30, tabelas_linhas=[[["MS-2", "Painel", "18 mm", "chapa", "R$ 214,50"]], frete])
     assert [l.codigo for l in aplicar(MAPA, [p1, p2])] == ["MS-1", "MS-2"]
+
+
+def test_mesmas_linhas_compara_as_medidas():
+    a = [LinhaIA(produto="Sofá", variacao="2 lugares", medidas="180 × 95 × 80", preco_texto="R$ 9.870,00", pagina=1)]
+    igual = [a[0].model_copy(update={"medidas": "180x95x80 cm"})]
+    outra = [a[0].model_copy(update={"medidas": "220 × 95 × 80"})]
+    assert mesmas_linhas(a, igual, "br") and not mesmas_linhas(a, outra, "br")

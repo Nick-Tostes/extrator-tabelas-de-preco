@@ -124,25 +124,55 @@ def medida(parte: str) -> str:
     return re.sub(r"(?<=\d)\s*[x×*]\s*(?=\d)", "x", parte)
 
 
+_DIAMETRO = str.maketrans({"⌀": "ø", "∅": "ø"})
+
+
+def _texto_medida(s: str | None) -> str:
+    return texto(s).translate(_DIAMETRO)
+
+
+def _grafia_de_medida(s: str | None) -> str:
+    """Texto sem ponto de milhar, sem unidade depois do número e sem espaço em volta de x, ×, *, = e :, nem
+    entre rótulo e número: "Ø 50 cm", "ø50" e "⌀ 50" ficam iguais; "1.800 x 950 mm" e "1800x950" também."""
+    s = _texto_medida(s)
+    s = re.sub(r"(?<![\d.,])(\d{1,3}(?:\.\d{3})+)(?![\d.,])", lambda m: m.group(1).replace(".", ""), s)
+    s = re.sub(r"(?<=\d)\s*(?:mm|cm|m|in|pol)(?![a-z])", "", s)
+    s = re.sub(r"\s*([x×*=:])\s*", lambda m: "x" if m.group(1) in "x×*" else m.group(1), s)
+    return re.sub(r"(?<=[a-zø.])\s+(?=\d)", "", s)
+
+
 def medidas_no_texto(medidas: str, texto_pagina: str) -> bool:
-    """As medidas estão na página, com x ou ×, com ou sem a unidade colada."""
-    return bool(medida(texto(medidas))) and medida(texto(medidas)) in medida(texto(texto_pagina))
+    """As medidas estão na página, inteiras: "180 × 95" não vale dentro de "180 × 95 × 80". Com três números
+    ou mais, vale também separado só por espaço, como em colunas Larg | Prof | Alt."""
+    agulha = _grafia_de_medida(medidas)
+    if not re.search(r"\d", agulha):
+        return False
+    partes = re.split(r"(?<=\d)x(?=\d)", agulha)
+    meio = r"(?:x| )" if len(partes) >= 3 else "x"
+    # o número não continua antes nem depois: "80" não vale em "180", em "80,5" nem em "95 × 80 × 42"
+    padrao = r"(?<!\d)(?<!\d[.,])(?<!\dx)" + meio.join(map(re.escape, partes)) + r"(?!\d|[.,]\d|x\d)"
+    return re.search(padrao, _grafia_de_medida(texto_pagina)) is not None
 
 
-# rótulo de cada medida, em texto normalizado: português, inglês e espanhol
+# rótulo de cada medida, em texto normalizado: português, inglês e espanhol. "D" é profundidade em inglês
+# (W × D × H) e diâmetro em português (D 120 × A 75): decide pelos outros rótulos.
 _EIXOS = {"largura": re.compile(r"(?:l|larg\w*|w|wid\w*|an|ancho)\.?"),
-          "profundidade": re.compile(r"(?:p|prof\w*|d|dep\w*|f|fondo)\.?"),
+          "profundidade": re.compile(r"(?:p|prof\w*|dep\w*|f|fondo)\.?"),
           "altura": re.compile(r"(?:a|alt\w*|h|hei\w*|al|alto)\.?"),
-          "diametro": re.compile(r"(?:ø|⌀|diam\w*|dia)\.?")}
-_UNIDADES_MEDIDA = [("mm", r"mm|milimetros?"), ("cm", r"cm|centimetros?"),
-                    ("in", r"in|inch(?:es)?|pol|polegadas?|\""), ("m", r"m|metros?")]
+          "diametro": re.compile(r"(?:ø|diam\w*|dia)\.?")}
+_INGLES = re.compile(r"(?:w|wid\w*|h|hei\w*|dep\w*)\.?")
+_UNIDADES_MEDIDA = [("mm", r"mm|milimetros?|millimet(?:er|re)s?"), ("cm", r"cm|centimetros?|centimet(?:er|re)s?"),
+                    ("m", r"m|metros?|meters?|metres?"), ("in", r"in|inch(?:es)?|pol|polegadas?|\"")]
 _FATOR_CM = {"mm": Decimal("0.1"), "cm": Decimal(1), "in": Decimal("2.54"), "m": Decimal(100)}
-_NUMERO_MEDIDA = re.compile(r"([a-zø⌀]+\.?)?\s*:?\s*(\d+(?:[.,]\d+)*)")
-_ORDEM = re.compile(r"([a-zø⌀]+)\.?\s*[x×*]\s*([a-zø⌀]+)\.?(?:\s*[x×*]\s*([a-zø⌀]+)\.?)?")
+_NUMERO_MEDIDA = re.compile(r"([a-zø]+\.?)?\s*[:=]?\s*(\d+(?:[.,]\d+)*)")
+_ORDEM = re.compile(r"([a-zø]+)\.?\s*[x×*/]\s*([a-zø]+)\.?(?:\s*[x×*/]\s*([a-zø]+)\.?)?")
 
 
-def _eixo(rotulo: str | None) -> str | None:
-    return next((nome for nome, padrao in _EIXOS.items() if rotulo and padrao.fullmatch(rotulo)), None)
+def _eixos(rotulos: list[str | None]) -> list[str | None]:
+    ingles = any(r and _INGLES.fullmatch(r) for r in rotulos)
+    nome = lambda r: (("profundidade" if ingles else "diametro") if re.fullmatch(r"d\.?", r or "")
+                      else next((n for n, padrao in _EIXOS.items() if r and padrao.fullmatch(r)), None))
+    return [nome(r) for r in rotulos]
 
 
 def _unidade_medida(s: str) -> str | None:
@@ -153,18 +183,27 @@ def _unidade_medida(s: str) -> str | None:
 
 
 def _ordem(ordem: str | None) -> list[str] | None:
-    """A ordem declarada ("L × P × A", "largura × profundidade × altura") como nomes de medida."""
-    s = texto(ordem)
-    entre_parenteses = re.search(r"\(([^)]*)\)", s)
-    m = _ORDEM.search(entre_parenteses.group(1) if entre_parenteses else s)
-    eixos = [_eixo(g) for g in m.groups() if g] if m else []
-    return eixos if eixos and all(eixos) and len(set(eixos)) == len(eixos) else None
+    """A ordem declarada ("L × P × A", "Medidas (cm) L × P × A", "largura/profundidade/altura") como nomes."""
+    s = _texto_medida(ordem)
+    for trecho in [*re.findall(r"\(([^)]*)\)", s), s]:
+        m = re.fullmatch(r"([a-z])[x×*/]([a-z])(?:[x×*/]([a-z]))?", re.sub(r"\s+", "", trecho)) or _ORDEM.search(trecho)
+        eixos = _eixos([g for g in m.groups() if g]) if m else []
+        if eixos and all(eixos) and len(set(eixos)) == len(eixos):
+            return eixos
+    return None
 
 
-def _numero_medida(bruto: str) -> Decimal:
+def _numero_medida(bruto: str, unidade: str) -> Decimal | None:
     if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", bruto):  # 1.800 mm
         bruto = bruto.replace(".", "")
-    return Decimal(bruto.replace(",", "."))
+    elif unidade == "mm" and re.fullmatch(r"\d{1,3}(?:,\d{3})+", bruto):  # 1,800 mm: milhar americano
+        bruto = bruto.replace(",", "")
+    elif len(re.findall(r"[.,]", bruto)) > 1:  # "1.2.3", "1.800,5": não é medida que dê para ler
+        return None
+    try:
+        return Decimal(bruto.replace(",", "."))
+    except ArithmeticError:
+        return None
 
 
 def _em_cm(valor: Decimal | None, fator: Decimal) -> Decimal | None:
@@ -177,47 +216,78 @@ def _em_cm(valor: Decimal | None, fator: Decimal) -> Decimal | None:
 def medidas_em_cm(bruto: str | None, ordem: str | None = None,
                   unidade: str | None = None) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
     """Largura, profundidade e altura em cm, pelo rótulo de cada número ou pela ordem declarada no documento.
-    Ø vale para largura e profundidade. Sem unidade, sem ordem nem rótulo, ou com número sobrando: nada."""
+    Ø vale para largura e profundidade. Sem unidade, sem ordem nem rótulo, com número sobrando ou que não dá
+    para ler: nada, nunca um chute."""
     vazio = (None, None, None)
-    s = texto(bruto)
-    fator = _FATOR_CM.get(_unidade_medida(s) or _unidade_medida(texto(unidade)) or "")
-    pares = [(_eixo(m.group(1)), _numero_medida(m.group(2))) for m in _NUMERO_MEDIDA.finditer(s)]
-    if not pares or fator is None:
+    s = _texto_medida(bruto)
+    un = _unidade_medida(s) or _unidade_medida(_texto_medida(unidade))
+    achados = list(_NUMERO_MEDIDA.finditer(s))
+    if not achados or un is None:
         return vazio
-    eixos = [e for e, _ in pares]
+    eixos = _eixos([m.group(1) for m in achados])
+    numeros = [_numero_medida(m.group(2), un) for m in achados]
+    if None in numeros or any(n <= 0 for n in numeros):
+        return vazio
     if all(eixos) and len(set(eixos)) == len(eixos):
-        valores = dict((e, v) for e, v in pares)
-    elif eixos[0] == "diametro" and len(pares) <= 2 and not any(eixos[1:]):  # Ø 45 × 55: diâmetro e altura
-        valores = dict(zip(("diametro", "altura"), (v for _, v in pares)))
+        valores = dict(zip(eixos, numeros))
+    elif eixos[0] == "diametro" and len(numeros) <= 2 and not any(eixos[1:]):  # Ø 45 × 55: diâmetro e altura
+        valores = dict(zip(("diametro", "altura"), numeros))
     else:
         declarada = _ordem(ordem)
-        if any(eixos) or not declarada or len(declarada) != len(pares):
+        if any(eixos) or not declarada or len(declarada) != len(numeros):
             return vazio
-        valores = dict(zip(declarada, (v for _, v in pares)))
+        valores = dict(zip(declarada, numeros))
     if "diametro" in valores:
         valores.setdefault("largura", valores["diametro"])
         valores.setdefault("profundidade", valores["diametro"])
-    return tuple(_em_cm(valores.get(e), fator) for e in ("largura", "profundidade", "altura"))
+    return tuple(_em_cm(valores.get(e), _FATOR_CM[un]) for e in ("largura", "profundidade", "altura"))
+
+
+def unidade_e_ordem_no_texto(ordem: str | None, unidade: str | None, documento: str) -> tuple[str | None, str | None]:
+    """A ordem e a unidade que a IA indicou, só se o documento declarar as mesmas (a ordem pode estar escrita
+    de outro jeito: "largura × profundidade × altura" e "L × P × A"); senão, None."""
+    doc = _texto_medida(documento)
+    declaradas = [_eixos([g for g in m.groups() if g]) for m in _ORDEM.finditer(doc)]
+    ordem = ordem if ordem and _ordem(ordem) and _ordem(ordem) in declaradas else None
+    un = _unidade_medida(_texto_medida(unidade)) if unidade else None
+    return ordem, (unidade if un and _tem_unidade(un, doc) else None)
+
+
+def unidade_no_texto(medidas: str, documento: str) -> bool:
+    """A unidade escrita nas medidas, se houver, está no documento (pode estar só no cabeçalho de outra página)."""
+    un = _unidade_medida(_texto_medida(medidas))
+    return un is None or _tem_unidade(un, _texto_medida(documento))
+
+
+def _tem_unidade(un: str, s: str) -> bool:
+    return re.search(rf"(?<![a-z])(?:{dict(_UNIDADES_MEDIDA)[un]})(?![a-z])", s) is not None
+
+
+# fim de uma parte da variação: "tecido Grade 2" troca; "Couro sintético" não vira "Couro bovino sintético"
+_FIM_DA_PARTE = r"(?!\w)(?=\s*(?:$|[/·|;,(]|[-–—]\s))"
 
 
 def trocar_codigos(variacao: str | None, legendas: list[tuple[str, str]]) -> tuple[str, list[str]] | None:
     """A variação com cada código da legenda ("Grade 1") trocado pelo significado, e os códigos como estão
-    escritos nela. Código com menos de dois caracteres fica de fora: "A" casaria com qualquer palavra."""
+    escritos nela. O código tem de fechar uma parte da variação e ter dois caracteres ou mais: "A" casaria
+    com qualquer palavra."""
     achados = []  # início, fim, significado, código como escrito
     for codigo, significado in sorted(legendas, key=lambda g: -len(g[0])):
         if len(re.sub(r"\W", "", codigo)) < 2:
             continue
-        padrao = re.compile(r"(?<!\w)" + r"\s+".join(map(re.escape, codigo.split())) + r"(?!\w)", re.IGNORECASE)
-        m = padrao.search(variacao or "")
-        if m and not any(m.start() < f and i < m.end() for i, f, _, _ in achados):
-            achados.append((m.start(), m.end(), significado.strip(), m.group(0)))
+        padrao = re.compile(r"(?<!\w)" + r"\s+".join(map(re.escape, codigo.split())) + _FIM_DA_PARTE, re.IGNORECASE)
+        for m in padrao.finditer(variacao or ""):
+            if not any(m.start() < f and i < m.end() for i, f, _, _ in achados):
+                achados.append((m.start(), m.end(), significado.strip(), m.group(0)))
     if not achados:
         return None
     achados.sort()
-    nova, fim = "", 0
-    for i, f, significado, _ in achados:
+    nova, fim, codigos = "", 0, []
+    for i, f, significado, codigo in achados:
         nova, fim = nova + variacao[fim:i] + significado, f
-    return nova + variacao[fim:], [codigo for *_, codigo in achados]
+        if codigo not in codigos:
+            codigos.append(codigo)
+    return nova + variacao[fim:], codigos
 
 
 def _variacao(variacao: str | None) -> str:

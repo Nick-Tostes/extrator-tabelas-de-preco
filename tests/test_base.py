@@ -267,3 +267,14 @@ def test_item_que_saiu_de_linha_some_dos_vigentes_depois_da_data(base):
     _aprovado(base, [saindo, _linha(produto="Cola", variacao=None, preco="35")], "s1")
     assert [l.produto for l in base.vigentes(date(2027, 3, 31))] == ["Cola", "Painel"]
     assert [l.produto for l in base.vigentes(date(2027, 4, 1))] == ["Cola"]
+
+
+def test_edicao_sem_medida_nem_material_nao_apaga_o_que_a_base_sabia(base):
+    primeira = _linha()
+    primeira.medidas, primeira.largura, primeira.variacao_material, primeira.grade = "275 × 184", Decimal(275), \
+        "Branco TX", "BR"
+    _aprovado(base, [primeira], "s1")
+    _aprovado(base, [_linha(preco="199.90", vigencia=date(2027, 1, 1))], "s2")
+    [vigente] = [l for l in base.vigentes(date(2027, 1, 2))]
+    assert (vigente.medidas, vigente.largura, vigente.variacao_material, vigente.grade) == (
+        "275 × 184", Decimal(275), "Branco TX", "BR")

@@ -44,3 +44,16 @@ silencioso, 18 de 18 datas).
   (568 de 569, 0 erro silencioso, 41,4% para conferir, 18 de 18 datas, 31 de 31 casos).
 - Sem rodada com a IA: medidas e material ficam para os testes novos. A planilha da entrega e o deck
   não mudaram; o deck ainda diz 294 testes.
+
+## Revisão antes do lote final (0.4.1, 24/12/2026)
+Uma revisão independente do código achou 12 pontos; todos corrigidos, com teste:
+- Medida que não dá para ler ("1.800,5 x 950 mm", "v2.0.1") deixa as colunas vazias em vez de derrubar o arquivo.
+- Ordem e unidade das medidas só valem se o documento as declarar; unidade escrita na medida e ausente
+  do documento manda a linha para conferir. Página de imagem usa o que a IA leu (já vai para conferir).
+- Legenda só vale com o significado logo depois do código ("G1 - Linho"); par trocado e "Grade 1"
+  dentro de "Grade 10" não valem.
+- Duplicadas, assinatura do mapa e marcação de discordância consideram as medidas; o mapa em
+  experiência que concorda guarda a legenda, a ordem e a unidade da leitura mais recente.
+- A base não apaga medida nem material quando a edição nova não os traz.
+- Medição: medidas entram na semelhança; gabarito com só parte das colunas de medida não quebra.
+- 358 testes passam. Desenvolvimento repetido com a instrução anterior: igual à 0.4.0.

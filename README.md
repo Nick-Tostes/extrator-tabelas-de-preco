@@ -19,7 +19,7 @@ vigor vira duas linhas (o preço da promoção até o fim e o normal a partir do
 item que sai de linha ganha a data na Vigência fim, e o fora de linha sem data vai para conferir.
 Essa medição repetiu as respostas gravadas da IA com a instrução anterior. A instrução atual
 acrescenta as condições gerais do fornecedor, conferidas numa rodada real no PDF do case, e as medidas
-e a legenda das variações (versão 0.4.0), ainda sem rodada com a IA: as regras têm teste automático, e
+e a legenda das variações (versão 0.4.1), ainda sem rodada com a IA: as regras têm teste automático, e
 a medição vem nos testes novos (`_docs/testes-medidas-e-material.md`).
 
 O PDF de exemplo faz parte do desenvolvimento e serviu para ajustar regras, então **não é prova
@@ -135,7 +135,7 @@ _docs/         especificação e planos
 ```
 
 ```bash
-.venv/Scripts/python -m pytest          # 324 testes, sem IA
+.venv/Scripts/python -m pytest          # 358 testes, sem IA
 .venv/Scripts/python -m pytest -m ia    # testes com a API real
 .venv/Scripts/python avaliar.py dados/desenvolvimento --respostas <pasta>   # mede de novo, sem custo
 ```
