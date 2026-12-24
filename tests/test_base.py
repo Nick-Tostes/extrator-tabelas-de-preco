@@ -70,7 +70,7 @@ def test_preco_novo_com_vigencia_mais_nova_e_alterado(base):
     r = _aprovado(base, [_linha(preco="199.90", vigencia=date(2027, 1, 1))], "s2")
     assert r.mudancas[0].classificacao == "alterado"
     assert r.mudancas[0].preco_anterior == Decimal("189.90")
-    assert base.vigentes()[0].preco == Decimal("199.90")
+    assert base.vigentes(date(2027, 1, 1))[0].preco == Decimal("199.90")
     assert _versoes(base) == 2
 
 
@@ -205,7 +205,8 @@ def test_codigo_unico_casa_mesmo_com_a_variacao_escrita_de_outro_jeito(base):
     novo = _linha(codigo="LS-01", variacao="Tecido 210 × 90 × 80", preco="199.90", vigencia=date(2027, 1, 1))
     r = _aprovado(base, [novo], "s2")
     assert [m.classificacao for m in r.mudancas] == ["alterado"]
-    assert len(base.vigentes()) == 1 and base.vigentes()[0].preco == Decimal("199.90") and _versoes(base) == 2
+    em_janeiro = base.vigentes(date(2027, 1, 1))
+    assert len(em_janeiro) == 1 and em_janeiro[0].preco == Decimal("199.90") and _versoes(base) == 2
 
 
 def test_codigo_com_varias_variacoes_nao_casa_so_pelo_codigo(base):
@@ -239,4 +240,30 @@ def test_sem_vigencia_aprovado_pela_pessoa_vale(base):
     r.mudancas = base.classificar(r.linhas, FORN, HOJE)
     base.registrar(r)
     base.aprovar("s2", QUANDO, {1: Revisada(Decimal("199.90"), "BRL")})
-    assert base.vigentes()[0].preco == Decimal("199.90") and _versoes(base) == 2
+    assert base.vigentes(date(2027, 1, 1))[0].preco == Decimal("199.90") and _versoes(base) == 2
+
+
+def test_vigentes_mostra_o_preco_em_vigor_e_os_futuros_com_inicio_e_fim(base):
+    promo = _linha(preco="189.90", vigencia=date(2027, 1, 4))
+    promo.vigencia_fim = date(2027, 1, 31)
+    depois = _linha(preco="210.00", vigencia=date(2027, 2, 1))
+    _aprovado(base, [promo, depois], "s1")
+    em = lambda dia: [(l.preco, l.vigencia, l.vigencia_fim) for l in base.vigentes(dia)]
+    assert em(date(2026, 12, 24)) == [(Decimal("189.90"), date(2027, 1, 4), date(2027, 1, 31)),
+                                     (Decimal("210.00"), date(2027, 2, 1), None)]
+    assert em(date(2027, 2, 2)) == [(Decimal("210.00"), date(2027, 2, 1), None)]
+
+
+def test_vigentes_fecha_o_preco_no_dia_anterior_ao_proximo(base):
+    _aprovado(base, [_linha(preco="189.90", vigencia=date(2026, 12, 1))], "s1")
+    _aprovado(base, [_linha(preco="199.90", vigencia=date(2027, 1, 1))], "s2")
+    assert [(l.preco, l.vigencia_fim) for l in base.vigentes(HOJE)] == [
+        (Decimal("189.90"), date(2026, 12, 31)), (Decimal("199.90"), None)]
+
+
+def test_item_que_saiu_de_linha_some_dos_vigentes_depois_da_data(base):
+    saindo = _linha(preco="189.90", vigencia=date(2026, 12, 1))
+    saindo.vigencia_fim = date(2027, 3, 31)
+    _aprovado(base, [saindo, _linha(produto="Cola", variacao=None, preco="35")], "s1")
+    assert [l.produto for l in base.vigentes(date(2027, 3, 31))] == ["Cola", "Painel"]
+    assert [l.produto for l in base.vigentes(date(2027, 4, 1))] == ["Cola"]

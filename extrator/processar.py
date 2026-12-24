@@ -7,7 +7,7 @@ import hashlib
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 import anthropic
@@ -15,14 +15,15 @@ import anthropic
 from extrator import config
 from extrator.aprendizado import MapaStore, inferir
 from extrator.base import Base
-from extrator.conferencia import MOTIVO_INSTRUCAO, cobertura, conferir, deduplicar
+from extrator.conferencia import MOTIVO_FORA_DE_LINHA, MOTIVO_INSTRUCAO, cobertura, conferir, deduplicar
 from extrator.ia import LinhaIA, ResultadoIA, custo_usd
 from extrator.leitura import ler_paginas
 from extrator.mapa import Mapa, Quebra, aplicar, assinatura, mesmas_linhas
-from extrator.modelos import Linha, Pagina, ResultadoArquivo, Revisada
+from extrator.modelos import Condicao, Linha, Pagina, ResultadoArquivo, Revisada
 from extrator.normalizar import fornecedor as chave_fornecedor
 from extrator.normalizar import (Formato, cnpj_confirmado, converter_periodo, converter_preco, data_confirmada,
-                                 detectar_formato, detectar_moeda, moedas_citadas, encontrar_validade, encontrar_vigencia, texto)
+                                 detectar_formato, detectar_moeda, moedas_citadas, encontrar_validade, encontrar_vigencia, texto,
+                                 trecho_de_data)
 from extrator.portao import Recusado, nome_seguro, validar
 
 MOTIVO_DISCORDA = "mapa e IA discordam nesta linha"
@@ -32,6 +33,10 @@ MOTIVO_NAO_E_TABELA = "o documento pode não ser uma tabela de preços de fornec
 MOTIVO_SEM_MOEDA = "moeda não identificada no documento"
 MOTIVO_RISCADO = "item ou preço riscado no documento"
 _RISCADO = re.compile(r"\briscad[oa]s?\b")
+# na observação, sem acento: "sai de linha em 31/03/2027"; sem data, ou "fora de linha", não aceita pedido novo
+_SAI_DE_LINHA = re.compile(r"\b(sai|saem|saira|sairao|saindo) de linha\b|\bdescontinuad")
+_FORA_DE_LINHA = re.compile(r"\bfora de linha\b|\bnao (se )?fabrica(mos)? mais\b|\bsem pedidos? novos?\b"
+                            r"|\bnao aceita(mos)? (novos? )?pedidos?\b")
 ALERTA_SEM_MOEDA = "moeda não identificada: preencha a coluna Moeda antes de aprovar"
 RECUSA_NAO_E_TABELA = "Este arquivo não parece ser uma tabela de preços de fornecedor."
 RECUSA_SEM_PRECOS = "Não encontrei preços neste arquivo."
@@ -62,6 +67,7 @@ class _Extracao:
     mapa_promovido: Mapa | None = None
     parcial: bool = False
     e_tabela: bool = True
+    condicoes: list = field(default_factory=list)
 
 
 def _agora() -> datetime:
@@ -168,7 +174,7 @@ def _extrair(paginas: list[Pagina], formato: Formato, ctx: Contexto, r: Resultad
     extracao = _Extracao(res.fornecedor, cnpj, res.vigencia_inicio, res.linhas, valida_ate=res.valida_ate, moeda=res.moeda,
                          fora_de_contexto=res.paginas_fora_de_contexto, com_instrucao=res.paginas_com_instrucao,
                          parcial=bool(res.paginas_falhas),
-                         e_tabela=res.e_tabela)
+                         e_tabela=res.e_tabela, condicoes=res.condicoes)
     if promovido_sem_texto:  # o mapa fica intacto: só roda com texto em todas as páginas
         r.estado_mapa = "promovido, não usado: página sem texto"
         return extracao
@@ -206,7 +212,9 @@ def _data(bruto: str | None, documento: str, achada, com_imagem: bool, nome: str
     return data
 
 
-def _promocao(linha: Linha, l: LinhaIA, documento: str, com_imagem: bool, formato: Formato, hoje) -> None:
+def _promocao(linha: Linha, l: LinhaIA, documento: str, com_imagem: bool, formato: Formato, hoje):
+    """Promoção vencida usa o preço normal; em vigor, a linha vale até o fim, e o fim volta para a linha
+    com o preço normal, que vale a partir do dia seguinte."""
     linha.observacao = "; ".join(filter(None, [linha.observacao, f"promoção até {l.promocao_ate.strip()}"]))
     fim = (data_confirmada(l.promocao_ate, documento, fim=True)
            or (converter_periodo(l.promocao_ate, fim=True) if com_imagem else None))
@@ -218,6 +226,28 @@ def _promocao(linha: Linha, l: LinhaIA, documento: str, com_imagem: bool, format
         linha.marcar(f"promoção vencida em {fim:%d/%m/%Y}; usado o preço normal")
     elif fim < hoje:
         linha.marcar(f"promoção vencida em {fim:%d/%m/%Y}")
+    else:
+        linha.vigencia_fim = fim
+        return fim
+    return None
+
+
+def _saida_de_linha(linha: Linha, documento: str, com_imagem: bool, hoje) -> None:
+    """"Sai de linha em <data>": a linha vale até a data, se ela está no documento. Sem data, ou "fora de
+    linha", o item não aceita pedido novo: a pessoa confere."""
+    observacao = texto(linha.observacao)
+    data = trecho_de_data(observacao) if _SAI_DE_LINHA.search(observacao) else None
+    if data is None:
+        if _SAI_DE_LINHA.search(observacao) or _FORA_DE_LINHA.search(observacao):
+            linha.marcar(MOTIVO_FORA_DE_LINHA)
+        return
+    fim = data_confirmada(data, documento, fim=True) or (converter_periodo(data, fim=True) if com_imagem else None)
+    if fim is None:
+        linha.marcar(f"data de saída de linha '{data}' não confirmada no documento")
+    elif fim < hoje:
+        linha.marcar(f"saiu de linha em {fim:%d/%m/%Y}")
+    else:
+        linha.vigencia_fim = min(filter(None, [linha.vigencia_fim, fim]))
 
 
 def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato: Formato,
@@ -227,7 +257,7 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
     inicio = _data(ext.vigencia_inicio, documento, encontrar_vigencia(documento), bool(com_imagem), "vigência",
                    r.alertas)
     if inicio is None:
-        r.alertas.append("vigência não encontrada no PDF; coluna Vigência em branco")
+        r.alertas.append("vigência não encontrada no PDF; coluna Vigência início em branco")
     fim = _data(ext.valida_ate, documento, encontrar_validade(documento), bool(com_imagem), "validade", r.alertas,
                 fim=True)
     # o sinal no texto vale mais; sem ele, a moeda que a IA indicar (imagem, país do fornecedor); senão, a pessoa diz
@@ -255,8 +285,10 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
                       preco=converter_preco(l.preco_texto, formato_de(l)), preco_texto=l.preco_texto, moeda=moeda_de(l),
                       vigencia=inicio, pagina=l.pagina, arquivo=r.arquivo,
                       observacao=_limpo(l.observacao))
+        fim_promocao = None
         if l.promocao_ate:
-            _promocao(linha, l, documento, l.pagina in com_imagem, formato_de(l), agora.date())
+            fim_promocao = _promocao(linha, l, documento, l.pagina in com_imagem, formato_de(l), agora.date())
+        _saida_de_linha(linha, documento, l.pagina in com_imagem, agora.date())
         if l.pagina in ext.com_instrucao:
             linha.marcar(MOTIVO_INSTRUCAO)
         if l.corrigido_por_errata:
@@ -272,6 +304,11 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
         if not ext.e_tabela:
             linha.marcar(MOTIVO_NAO_E_TABELA)
         linhas.append(linha)
+        if fim_promocao and l.preco_normal_texto:  # uma linha por preço, cada uma com a sua vigência
+            linhas.append(linha.model_copy(deep=True, update=dict(
+                preco=converter_preco(l.preco_normal_texto, formato_de(l)), preco_texto=l.preco_normal_texto,
+                vigencia=fim_promocao + timedelta(days=1), vigencia_fim=None,
+                observacao=f"preço depois da promoção até {fim_promocao:%d/%m/%Y}")))
     linhas, r.descartadas = deduplicar(linhas, forn_chave)
     conferir(linhas, paginas, formato, forn_chave, formatos, moeda=moeda_doc)
     if fim is not None and fim < agora.date():
@@ -290,6 +327,13 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
         if ext.discordantes[(texto(linha.produto), texto(linha.variacao), linha.preco)] > 0:
             linha.marcar(MOTIVO_DISCORDA)
     r.alertas.extend(cobertura(linhas, paginas, formato))
+    saem = Counter(l.vigencia_fim for l in linhas if l.vigencia_fim and _SAI_DE_LINHA.search(texto(l.observacao)))
+    r.alertas.extend(f"sai de linha em {d:%d/%m/%Y}: {n} {'item' if n == 1 else 'itens'}"
+                     for d, n in sorted(saem.items()))
+    textos_pagina = {p.numero: texto(p.texto) for p in paginas if p.tem_texto}
+    r.condicoes = [Condicao(pagina=c.pagina, texto=c.texto.strip(),
+                            confirmada=texto(c.texto) in textos_pagina.get(c.pagina, ""))
+                   for c in ext.condicoes if c.texto.strip()]
 
     na_base = ctx.base.contar_itens(forn_chave)
     r.mudancas = ctx.base.classificar(linhas, forn_chave, agora.date())

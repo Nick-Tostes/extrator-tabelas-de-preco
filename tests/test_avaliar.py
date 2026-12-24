@@ -161,3 +161,25 @@ def test_casos_status_errado_e_relatorio(tmp_path, ctx):
     assert not linhas[0]["status_ok"]
     texto = avaliar.escrever_relatorio(linhas, tmp_path / "rel", "m").read_text(encoding="utf-8")
     assert "P1" in texto and "casos com status certo: 0 de 1" in texto
+
+
+def test_casos_mede_as_situacoes_de_data_e_nao_conta_o_preco_depois_da_promocao_como_a_mais():
+    from datetime import date
+    esperadas = [
+        {**_esp("A1", "Banqueta", "Freijó", Decimal("1390"), Decimal("1390")), "situacao": "promoção",
+         "obs": "De 1.650,00. Promocional até 31/01/2099; depois volta ao preço cheio"},
+        {**_esp("A2", "Mesa", "Travertino", Decimal("2350"), Decimal("2350")), "situacao": "sai de linha",
+         "obs": "Sai de linha em 31/03/2099. Impresso sem centavos"},
+        {**_esp("A3", "Luz", "Cobre", Decimal("380"), Decimal("380")), "situacao": "fora de linha", "obs": "Marcado FL"},
+    ]
+    promo, mesa = _lc("A1", "Banqueta", "Freijó", "1390"), _lc("A2", "Mesa", "Travertino", "2350")
+    promo.vigencia_fim, mesa.vigencia_fim = date(2099, 1, 31), date(2099, 3, 31)
+    depois = _lc("A1", "Banqueta", "Freijó", "1650")
+    depois.vigencia = date(2099, 2, 1)
+    luz = _lc("A3", "Luz", "Cobre", "380", "CONFERIR")
+    c = avaliar.comparar_casos([promo, depois, mesa, luz], esperadas)
+    assert (c["datas_certas"], c["datas_esperadas"], c["a_mais"], c["erro_silencioso"]) == (3, 3, 0, 0)
+    sem_datas = avaliar.comparar_casos(
+        [_lc("A1", "Banqueta", "Freijó", "1390"), _lc("A2", "Mesa", "Travertino", "2350"), _lc("A3", "Luz", "Cobre", "380")],
+        esperadas)
+    assert (sem_datas["datas_certas"], sem_datas["certas"]) == (0, 3)

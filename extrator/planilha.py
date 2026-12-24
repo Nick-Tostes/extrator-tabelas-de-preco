@@ -1,4 +1,4 @@
-"""Planilha de saída: Preços, Mudanças, Resumo e Legenda.
+"""Planilha de saída: Preços, Mudanças, Condições, Resumo e Legenda.
 
 Uma linha por informação, sem célula mesclada. Texto é sempre gravado como texto, então um
 produto chamado "=HYPERLINK(...)" nunca vira fórmula.
@@ -21,9 +21,11 @@ from extrator.modelos import MOEDAS, Linha, Mudanca, ResultadoArquivo, Revisada
 from extrator.normalizar import converter_preco
 
 COLUNAS_PRECOS = ["Nº", "Fornecedor", "Código do fornecedor", "Produto", "Variação", "Unidade", "Preço", "Moeda",
-                  "Vigência", "Status", "Prioridade", "Motivo", "Observação", "Arquivo", "Página"]
+                  "Vigência início", "Vigência fim", "Status", "Prioridade", "Motivo", "Observação", "Arquivo", "Página"]
 COLUNAS_MUDANCAS = ["Classificação", "Fornecedor", "Código do fornecedor", "Produto", "Variação",
-                    "Preço anterior", "Preço novo", "Moeda", "Variação (%)", "Vigência anterior", "Vigência nova"]
+                    "Preço anterior", "Preço novo", "Moeda", "Variação (%)", "Vigência anterior", "Vigência nova",
+                    "Vigência nova até"]
+COLUNAS_CONDICOES = ["Fornecedor", "Arquivo", "Página", "Condição", "Conferência"]
 COLUNAS_RESUMO = ["Fornecedor", "Arquivo", "Páginas", "Linhas", "Para conferir", "Para conferir (prioridade alta)",
                   "Caminho", "Estado do mapa",
                   "Novos", "Iguais", "Alterados", "Conflitos", "Sumidos", "Duplicadas descartadas",
@@ -41,7 +43,12 @@ DESTAQUE_ALTA = PatternFill(start_color="F8CBAD", end_color="F8CBAD", fill_type=
 LEGENDA = [
     ("Aba Preços", "Uma linha por produto e variação lidos neste envio."),
     ("Aba Mudanças", "O que este envio muda na base. Itens iguais aos da base não aparecem aqui."),
+    ("Aba Condições", "Condições gerais do fornecedor (imposto, frete, pagamento, desconto), uma por linha, como estão "
+     "escritas no PDF. Não são aplicadas aos preços."),
     ("Aba Resumo", "Uma linha por arquivo: caminho usado, contagens, custo e alertas."),
+    ("Vigência início e fim", "De quando a quando o preço vale. Fim em branco: sem prazo. Promoção com prazo vira duas "
+     "linhas: o preço da promoção até o fim e o preço normal a partir do dia seguinte. Item que sai de linha tem o "
+     "fim na data de saída."),
     ("Status OK", "Todas as conferências automáticas passaram."),
     ("Status CONFERIR", "Alguma conferência falhou. O motivo está na coluna Motivo. "
      "Linhas para conferir não entram na base ao aprovar."),
@@ -100,13 +107,15 @@ def _precos(ws, linhas: list[Linha]) -> None:
     for l in linhas:
         numero[l.arquivo] += 1
         valores.append([numero[l.arquivo], l.fornecedor, l.codigo, l.produto, l.variacao, l.unidade, l.preco,
-                        l.moeda, l.vigencia, l.status, prioridade(l), "; ".join(l.motivos) or None, l.observacao,
-                        l.arquivo, l.pagina])
-    _escrever(ws, "Precos", COLUNAS_PRECOS, valores, {7: FORMATO_PRECO, 9: FORMATO_DATA})
+                        l.moeda, l.vigencia, l.vigencia_fim, l.status, prioridade(l), "; ".join(l.motivos) or None,
+                        l.observacao, l.arquivo, l.pagina])
+    _escrever(ws, "Precos", COLUNAS_PRECOS, valores, {7: FORMATO_PRECO, 9: FORMATO_DATA, 10: FORMATO_DATA})
     if linhas:
         faixa = f"A2:{get_column_letter(len(COLUNAS_PRECOS))}{len(linhas) + 1}"
-        ws.conditional_formatting.add(faixa, FormulaRule(formula=['$K2="alta"'], fill=DESTAQUE_ALTA, stopIfTrue=True))
-        ws.conditional_formatting.add(faixa, FormulaRule(formula=['$J2="CONFERIR"'], fill=DESTAQUE))
+        coluna = lambda nome: get_column_letter(COLUNAS_PRECOS.index(nome) + 1)
+        ws.conditional_formatting.add(faixa, FormulaRule(formula=[f'${coluna("Prioridade")}2="alta"'],
+                                                         fill=DESTAQUE_ALTA, stopIfTrue=True))
+        ws.conditional_formatting.add(faixa, FormulaRule(formula=[f'${coluna("Status")}2="CONFERIR"'], fill=DESTAQUE))
 
 
 def _preco_revisado(valor) -> Decimal | None:
@@ -144,7 +153,8 @@ def ler_revisao(caminho: Path) -> dict[str, dict[int, Revisada]]:
 def _mudanca(m: Mudanca) -> list:
     pct = m.variacao_pct
     return [m.classificacao, m.fornecedor, m.codigo, m.produto, m.variacao, m.preco_anterior, m.preco_novo, m.moeda,
-            pct.quantize(Decimal("0.01")) if pct is not None else None, m.vigencia_anterior, m.vigencia_nova]
+            pct.quantize(Decimal("0.01")) if pct is not None else None, m.vigencia_anterior, m.vigencia_nova,
+            m.vigencia_fim_nova]
 
 
 def aviso_repetido(r: ResultadoArquivo) -> str:
@@ -194,7 +204,12 @@ def escrever_planilha(caminho: Path, resultados: list[ResultadoArquivo]) -> None
     _precos(ws, [linha for r in resultados if not r.repetido for linha in r.linhas])
     mudancas = [_mudanca(m) for r in resultados if not r.repetido for m in r.mudancas if m.classificacao != "igual"]
     _escrever(wb.create_sheet("Mudanças"), "Mudancas", COLUNAS_MUDANCAS, mudancas,
-              {6: FORMATO_PRECO, 7: FORMATO_PRECO, 9: FORMATO_PCT, 10: FORMATO_DATA, 11: FORMATO_DATA})
+              {6: FORMATO_PRECO, 7: FORMATO_PRECO, 9: FORMATO_PCT, 10: FORMATO_DATA, 11: FORMATO_DATA,
+               12: FORMATO_DATA})
+    condicoes = [[r.fornecedor, r.arquivo, c.pagina, c.texto,
+                  "achada no texto" if c.confirmada else "não achada no texto: confira"]
+                 for r in resultados if not r.repetido for c in r.condicoes]
+    _escrever(wb.create_sheet("Condições"), "Condicoes", COLUNAS_CONDICOES, condicoes, {})
     _escrever(wb.create_sheet("Resumo"), "Resumo", COLUNAS_RESUMO, [_resumo(r) for r in resultados],
               {17: FORMATO_CUSTO, 19: FORMATO_DATAHORA, 20: FORMATO_DATAHORA})
     _legenda(wb.create_sheet("Legenda"))

@@ -323,7 +323,7 @@ def test_vigencia_ausente_fica_em_branco_com_alerta(ctx):
     ctx.ia.vigencia_inicio = "05/01/2027"  # não está no texto: inventada
     r = processar_arquivo("s.pdf", pdf_linhas(vigencia=""), ctx, AGORA)
     assert all(l.vigencia is None for l in r.linhas)
-    assert "vigência não encontrada no PDF; coluna Vigência em branco" in r.alertas
+    assert "vigência não encontrada no PDF; coluna Vigência início em branco" in r.alertas
 
 
 def test_vigencia_lida_de_imagem_vale_com_alerta(ctx):
@@ -373,7 +373,8 @@ def test_fim_da_promocao_vai_para_a_observacao(ctx):
     ctx.ia.linhas = linhas
     r = processar_arquivo("p.pdf", _com_texto("Promoção válida até 31/01/2027. De R$ 30,00"), ctx, AGORA)
     assert r.linhas[0].observacao == "De R$ 30,00; promoção até 31/01/2027"
-    assert r.linhas[1].observacao == "promoção até fim do estoque"
+    segunda = next(l for l in r.linhas if l.codigo == ITENS[1][0])
+    assert segunda.observacao == "promoção até fim do estoque"
 
 
 def test_fim_de_promocao_inventado_pela_ia_vai_para_conferir(ctx):
@@ -513,3 +514,90 @@ def test_riscado_dito_so_na_observacao_tambem_vai_para_prioridade_alta(ctx):
     r = processar_arquivo("r.pdf", pdf_linhas(), ctx, AGORA)
     assert MOTIVO_RISCADO in r.linhas[0].motivos and prioridade(r.linhas[0]) == "alta"
     assert MOTIVO_RISCADO not in r.linhas[1].motivos
+
+
+# vigência por linha: promoção em vigor, saída de linha, condições do fornecedor -----------------
+
+def _pdf_promocao(nota="* Promoção válida para pedidos até 31/01/2027."):
+    """O preço normal e o da promoção na mesma linha do item, como no PDF do case."""
+    from reportlab.platypus import Table
+    from fabrica.pdfs import _GRADE, _documento, _topo, CABECALHO, CNPJ
+    dados = [list(CABECALHO)] + [[c, p, v, u, f"R$ {br(preco)}"] for c, p, v, u, preco in ITENS]
+    dados[1][4] = "R$ 210,00 R$ 189,90"
+    nota = [Paragraph(nota, getSampleStyleSheet()["Normal"])] if nota else []
+    return _documento(_topo(FORNECEDOR, CNPJ, "01/12/2026") + [Table(dados, style=_GRADE)] + nota, "Tabela de preços")
+
+
+def _ia_promocao(ctx, ate="31/01/2027"):
+    linhas = linhas_ia(ITENS)
+    linhas[0] = linhas[0].model_copy(update={"preco_normal_texto": "R$ 210,00", "promocao_ate": ate,
+                                             "observacao": "De R$ 210,00"})
+    ctx.ia.linhas = linhas
+
+
+def test_promocao_em_vigor_vira_duas_linhas_com_vigencias_diferentes(ctx):
+    _ia_promocao(ctx)
+    r = processar_arquivo("p.pdf", _pdf_promocao(), ctx, AGORA)
+    promo, depois = [l for l in r.linhas if l.codigo == "MS-1001"]
+    assert (promo.preco, promo.vigencia, promo.vigencia_fim) == (Decimal("189.90"), date(2026, 12, 1), date(2027, 1, 31))
+    assert (depois.preco, depois.vigencia, depois.vigencia_fim) == (Decimal("210.00"), date(2027, 2, 1), None)
+    assert promo.status == depois.status == "OK", (promo.motivos, depois.motivos)
+    assert len(r.linhas) == 5
+    assert [m.classificacao for m in r.mudancas if m.codigo == "MS-1001"] == ["novo", "novo"]
+
+
+def test_promocao_em_vigor_aprovada_grava_os_dois_precos_na_base(ctx):
+    _ia_promocao(ctx)
+    r = processar_arquivo("p.pdf", _pdf_promocao(), ctx, AGORA)
+    aprovar(r.sha256, ctx, AGORA)
+    item = [(l.preco, l.vigencia, l.vigencia_fim) for l in ctx.base.vigentes(date(2026, 12, 22)) if l.codigo == "MS-1001"]
+    assert item == [(Decimal("189.90"), date(2026, 12, 1), date(2027, 1, 31)), (Decimal("210.00"), date(2027, 2, 1), None)]
+    depois_da_promocao = ctx.base.vigentes(date(2027, 2, 10))
+    assert [l.preco for l in depois_da_promocao if l.codigo == "MS-1001"] == [Decimal("210.00")]
+
+
+def _ia_observacao(ctx, observacao):
+    linhas = linhas_ia(ITENS)
+    linhas[0] = linhas[0].model_copy(update={"observacao": observacao})
+    ctx.ia.linhas = linhas
+
+
+def test_sai_de_linha_com_data_no_documento_ganha_vigencia_fim_e_alerta(ctx):
+    _ia_observacao(ctx, "Sai de linha em 31/03/2027; pedidos aceitos até essa data")
+    r = processar_arquivo("s.pdf", _com_texto("MS-1001 sai de linha em 31/03/2027. Pedidos aceitos até essa data."),
+                          ctx, AGORA)
+    linha = r.linhas[0]
+    assert linha.status == "OK" and linha.vigencia_fim == date(2027, 3, 31)
+    assert "sai de linha em 31/03/2027: 1 item" in r.alertas
+    assert all(l.vigencia_fim is None for l in r.linhas[1:])
+
+
+def test_sai_de_linha_com_data_que_nao_esta_no_documento_vai_para_conferir(ctx):
+    _ia_observacao(ctx, "sai de linha em 31/03/2027")
+    r = processar_arquivo("s.pdf", pdf_linhas(), ctx, AGORA)
+    assert "data de saída de linha '31/03/2027' não confirmada no documento" in r.linhas[0].motivos
+    assert r.linhas[0].vigencia_fim is None
+
+
+def test_fora_de_linha_sem_data_vai_para_conferir_com_prioridade_baixa(ctx):
+    from extrator.conferencia import prioridade
+    from extrator.processar import MOTIVO_FORA_DE_LINHA
+    _ia_observacao(ctx, "fora de linha, venda até o fim do estoque e sem pedido novo")
+    r = processar_arquivo("f.pdf", pdf_linhas(), ctx, AGORA)
+    assert MOTIVO_FORA_DE_LINHA in r.linhas[0].motivos and prioridade(r.linhas[0]) == "baixa"
+    assert r.linhas[1].status == "OK"
+
+
+def test_condicoes_do_documento_vao_para_o_resultado_e_para_a_aba_condicoes(ctx, tmp_path):
+    from extrator.ia import CondicaoIA
+    ctx.ia.condicoes = [CondicaoIA(pagina=1, texto="Preços sem IPI, que é destacado na nota fiscal."),
+                        CondicaoIA(pagina=1, texto="Frete grátis para todo o Brasil.")]
+    r = processar_arquivo("c.pdf", _com_texto("Preços sem IPI, que é destacado na nota fiscal."), ctx, AGORA)
+    assert [(c.texto, c.confirmada) for c in r.condicoes] == [
+        ("Preços sem IPI, que é destacado na nota fiscal.", True), ("Frete grátis para todo o Brasil.", False)]
+    destino = tmp_path / "c.xlsx"
+    escrever_planilha(destino, [r])
+    aba = [list(v) for v in load_workbook(destino)["Condições"].iter_rows(values_only=True)]
+    assert aba[0] == ["Fornecedor", "Arquivo", "Página", "Condição", "Conferência"]
+    assert aba[1][2:] == [1, "Preços sem IPI, que é destacado na nota fiscal.", "achada no texto"]
+    assert aba[2][4] == "não achada no texto: confira"

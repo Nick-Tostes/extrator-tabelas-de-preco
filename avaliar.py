@@ -15,6 +15,7 @@ import re
 import tempfile
 import time
 from collections import Counter
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -25,10 +26,12 @@ from extrator.aprendizado import MapaStore
 from extrator.base import Base
 from extrator.conferencia import prioridade
 from extrator.modelos import Linha
-from extrator.normalizar import SEPARADOR_PARTES, converter_preco, texto
+from extrator.normalizar import SEPARADOR_PARTES, converter_periodo, converter_preco, texto
 from extrator.processar import Contexto, aprovar, processar_arquivo
 
-METRICAS = ["esperadas", "certas", "preco_errado", "faltando", "a_mais", "erro_silencioso"]
+METRICAS = ["esperadas", "certas", "preco_errado", "faltando", "a_mais", "erro_silencioso", "datas_esperadas",
+            "datas_certas"]
+SITUACOES_DE_DATA = ("promoção", "sai de linha", "fora de linha")
 CAMPOS = ["arquivo", "caso", "status_esperado", "status_obtido", "status_ok", "caminho", *METRICAS, "linhas", "para_conferir", "pct_conferir",
           "conferir_alta", "tokens_entrada", "tokens_saida", "custo_usd", "segundos", "alertas"]
 
@@ -75,7 +78,7 @@ def ler_gabarito_xlsx(caminho: Path) -> dict[str, list[dict]]:
         por_arquivo.setdefault(l["Arquivo"], []).append({
             "codigo": l["Código"], "produto": l["Produto"] or "", "variacao": l["Variação"] or "",
             "medidas": l["Medidas"] or "", "impresso": preco(l["Preço impresso"]),
-            "preco": preco(l["Preço correto"])})
+            "preco": preco(l["Preço correto"]), "situacao": l.get("Situação") or "", "obs": l.get("Observação") or ""})
     return por_arquivo
 
 
@@ -92,11 +95,38 @@ def _partes(variacao) -> frozenset[str]:
     return frozenset(t for t in (texto(p) for p in SEPARADOR_PARTES.split(variacao or "")) if t)
 
 
-def comparar_casos(linhas: list[Linha], esperadas: list[dict]) -> Counter:
+def _depois_da_promocao(linhas: list[Linha]) -> set[int]:
+    """As linhas com o preço normal que volta no dia seguinte ao fim de uma promoção do mesmo item."""
+    item = lambda l: (texto(l.codigo), texto(l.produto), _partes(l.variacao))
+    fins = {(item(l), l.vigencia_fim + timedelta(days=1)) for l in linhas if l.vigencia_fim}
+    return {i for i, l in enumerate(linhas) if l.vigencia and (item(l), l.vigencia) in fins}
+
+
+def _data_certa(e: dict, linha: Linha | None, depois: list[Linha], hoje: date) -> bool:
+    """Promoção em vigor: fim na linha e o preço normal no dia seguinte; vencida: vai para conferir.
+    Sai de linha: fim na data. Fora de linha: vai para conferir."""
+    if linha is None:
+        return False
+    fim = converter_periodo(e["obs"], fim=True)
+    if e["situacao"] == "fora de linha" or (e["situacao"] == "promoção" and fim and fim < hoje):
+        return linha.status == "CONFERIR"
+    if e["situacao"] == "sai de linha":
+        return fim is not None and linha.vigencia_fim == fim
+    m = re.search(r"\bde (?:r\$ ?)?([\d.,]+)", texto(e["obs"]))
+    normal = converter_preco(m.group(1).rstrip(".,"), "br") if m else None
+    return (fim is not None and linha.vigencia_fim == fim
+            and any(d.preco == normal and d.vigencia == fim + timedelta(days=1) for d in depois))
+
+
+def comparar_casos(linhas: list[Linha], esperadas: list[dict], hoje: date | None = None) -> Counter:
     """Casa cada linha com a do gabarito: código+variação, produto+variação, código único, mesmo código com uma
     variação contida na outra (candidato único), semelhança >= 0,5 sem empate.
 
-    Códigos diferentes nunca casam."""
+    Códigos diferentes nunca casam. A linha com o preço depois de uma promoção não entra no casamento: ela
+    conta na situação de data da promoção."""
+    pos = _depois_da_promocao(linhas)
+    depois = [l for i, l in enumerate(linhas) if i in pos]
+    linhas = [l for i, l in enumerate(linhas) if i not in pos]
     com_preco = [e for e in esperadas if e["preco"] is not None]
     usadas: set[int] = set()
     casadas: dict[int, dict] = {}
@@ -159,6 +189,11 @@ def comparar_casos(linhas: list[Linha], esperadas: list[dict]) -> Counter:
             c["preco_errado"] += 1
             c["erro_silencioso"] += linha.status == "OK"
     c["esperadas"] = len(com_preco)
+    da_esperada = {id(e): linhas[i] for i, e in casadas.items()}
+    for e in esperadas:
+        if e.get("situacao") in SITUACOES_DE_DATA:
+            c["datas_esperadas"] += 1
+            c["datas_certas"] += _data_certa(e, da_esperada.get(id(e)), depois, hoje or date.today())
     c["faltando"] = sum(1 for j, e in enumerate(esperadas) if j not in usadas and e["preco"] is not None)
     return c
 
@@ -295,6 +330,9 @@ def escrever_relatorio(linhas: list[dict], pasta_saida: Path, modelo: str) -> Pa
               f"{round(custo, 4)} | |")
     pct_alta = round(100 * total["conferir_alta"] / total["linhas"], 1) if total["linhas"] else 0.0
     md += ["", f"linhas para conferir: {pct}% ({pct_alta}% com prioridade alta)"]
+    if total["datas_esperadas"]:
+        md += ["", f"situações de data certas (promoção, sai de linha, fora de linha): "
+                   f"{total['datas_certas']} de {total['datas_esperadas']}"]
     if casos:
         certos = sum(1 for l in linhas if l["status_ok"])
         md += ["", f"casos com status certo: {certos} de {len(linhas)}"]

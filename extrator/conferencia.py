@@ -11,6 +11,7 @@ from extrator.normalizar import (_TOKEN, SEPARADOR_PARTES, Formato, chave, conve
                                  separador_suspeito, texto)
 
 MOTIVO_CONFLITO_ARQUIVO = "conflito: mesmo item com dois preços neste arquivo"
+MOTIVO_FORA_DE_LINHA = "fora de linha: não aceita pedido novo"
 MOTIVO_INSTRUCAO = "página com texto suspeito de instrução"
 FOLGA_COLUNA = 2  # caracteres de folga para dois números estarem na mesma coluna
 MOTIVO_IMAGEM = "lido de imagem, sem texto para confirmar"
@@ -51,7 +52,8 @@ def prioridade(linha: Linha) -> str | None:
     quando o documento não traz preço para o item (célula vazia, sob consulta); "alta" no resto."""
     if linha.status != "CONFERIR":
         return None
-    fracos = all(m.startswith((MOTIVO_POSICAO, MOTIVO_SEM_PRECO)) or m == MOTIVO_IMAGEM for m in linha.motivos)
+    fracos = all(m.startswith((MOTIVO_POSICAO, MOTIVO_SEM_PRECO)) or m in (MOTIVO_IMAGEM, MOTIVO_FORA_DE_LINHA)
+                 for m in linha.motivos)
     return "baixa" if fracos else "alta"
 
 
@@ -291,9 +293,10 @@ def conferir(linhas: list[Linha], paginas: list[Pagina], formato: Formato, forn_
     rotulos = defaultdict(set)  # partes das variações da página: os rótulos que um cabeçalho pode ter
     for linha in linhas:
         rotulos[linha.pagina].update(filter(None, map(_padrao, SEPARADOR_PARTES.split(linha.variacao or ""))))
-    precos = defaultdict(set)
+    precos = defaultdict(set)  # o mesmo item pode ter outro preço em outra vigência (promoção e depois dela)
+    chave_vigencia = lambda l: (chave(forn_chave, l.codigo, l.produto, l.variacao), l.vigencia)
     for linha in linhas:
-        precos[chave(forn_chave, linha.codigo, linha.produto, linha.variacao)].add(linha.preco)
+        precos[chave_vigencia(linha)].add(linha.preco)
 
     for linha in linhas:
         pagina = por_numero.get(linha.pagina)
@@ -319,7 +322,7 @@ def conferir(linhas: list[Linha], paginas: list[Pagina], formato: Formato, forn_
                 linha.marcar(f"{MOTIVO_POSICAO} na página {linha.pagina}")
         if not texto(linha.produto):
             linha.marcar("produto não identificado")
-        if len(precos[chave(forn_chave, linha.codigo, linha.produto, linha.variacao)]) > 1:
+        if len(precos[chave_vigencia(linha)]) > 1:
             linha.marcar(MOTIVO_CONFLITO_ARQUIVO)
         if linha.pagina in suspeitas:
             linha.marcar(MOTIVO_INSTRUCAO)

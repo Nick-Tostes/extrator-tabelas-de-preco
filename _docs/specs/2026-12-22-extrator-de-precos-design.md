@@ -144,7 +144,9 @@ documento, porque isso cobra texto **e** imagem de cada página.
   datas da IA só valem se aparecem no texto.
 - **Qual preço:** com e sem imposto, o sem imposto; promoção "de X por Y", o Y em
   `preco_texto`, o X em `preco_normal_texto`, a data de fim em `promocao_ate` e "De X" em
-  observação (o código acrescenta "promoção até <fim>"); errata, o valor corrigido, e a linha vai para CONFERIR. Item sob consulta,
+  observação (o código acrescenta "promoção até <fim>"). Promoção em vigor, com o fim confirmado no texto, vira
+  **duas linhas**, como um registro de preço por período no ERP: a da promoção, com Vigência fim na data, e a do
+  preço normal, a partir do dia seguinte ("preço depois da promoção até <fim>"). Errata, o valor corrigido, e a linha vai para CONFERIR. Item sob consulta,
   esgotado, cancelado ou com preço zero **vira linha**, com a condição em observação, e vai
   para CONFERIR. Preço que o fornecedor não pratica (referência, mercado, concorrente,
   consumidor) não vira linha.
@@ -155,8 +157,18 @@ documento, porque isso cobra texto **e** imagem de cada página.
   vigência, vale a primeira data ou período do topo da página, fora de rótulo de fim ou de emissão. A data da IA vale se o mesmo valor está escrito
   no texto, em qualquer desses formatos ("15/01/2027" se confirma com "Jan 15, 2027"). Se não está, vale a que o código achar. Se o documento tem
   página de imagem, vale a data lida pela IA, com alerta "vigência lida de imagem (dd/mm/aaaa):
-  confira" (o mesmo para a validade). Sem nenhuma, a coluna Vigência fica em branco, a linha
-  segue OK e o Resumo avisa "vigência não encontrada no PDF; coluna Vigência em branco".
+  confira" (o mesmo para a validade). Sem nenhuma, a coluna Vigência início fica em branco, a linha
+  segue OK e o Resumo avisa "vigência não encontrada no PDF; coluna Vigência início em branco".
+- **Saída de linha.** Observação com "sai de linha", "sairá de linha" ou "descontinuado" e uma data
+  confirmada no texto: a linha fica OK com Vigência fim na data, e o Resumo avisa "sai de linha em
+  dd/mm/aaaa: N itens". Sem data, ou com "fora de linha", "não fabrica mais", "sem pedido novo": a
+  linha vai para CONFERIR, prioridade baixa ("fora de linha: não aceita pedido novo"), porque não há
+  data para gravar.
+- **Condições gerais.** A IA copia, como estão escritas e com a página, as condições que valem para
+  os preços: imposto, frete, prazo e forma de pagamento, desconto, pedido mínimo, regra de cálculo
+  (tecido do cliente), tabela substituída. O código confere se o texto está na página. Elas vão para
+  a aba Condições e não mudam nenhum preço: frete, desconto e imposto ficam fora do preço do item,
+  como nas condições do fornecedor de um ERP.
 - **A IA não escreve o mapa.** O código o deduz comparando a resposta da IA com as tabelas
   que o `pdfplumber` encontrou no PDF (seção 8). A resposta fica menor, e nada que a IA
   produz vira configuração.
@@ -187,9 +199,12 @@ marca a linha como CONFERIR e acrescenta um motivo legível.
 | O preço tem número, mas não se converte | "preço ilegível: '…'" |
 | Promoção com data de fim já passada | "promoção vencida em dd/mm/aaaa; usado o preço normal" (o preço passa a ser o `preco_normal_texto`; sem ele, só "promoção vencida em dd/mm/aaaa") |
 | Data de fim da promoção que não está no texto nem em página de imagem | "fim da promoção '…' não confirmado no documento" |
+| Data de saída de linha que não está no texto | "data de saída de linha '…' não confirmada no documento" |
+| Data de saída de linha já passada | "saiu de linha em dd/mm/aaaa" |
+| Fora de linha, ou saída de linha sem data | "fora de linha: não aceita pedido novo" (prioridade baixa) |
 | A página foi lida como imagem | "lido de imagem, sem texto para confirmar" |
 | O produto está vazio | "produto não identificado" |
-| Mesmo produto e variação com preços diferentes | "conflito: mesmo item com dois preços" |
+| Mesmo produto e variação, na mesma vigência, com preços diferentes | "conflito: mesmo item com dois preços" |
 | A página tem texto com cara de instrução (lista fixa de padrões e rótulo de papel no início da linha, como "SISTEMA:"), ou a IA a marcou em `paginas_com_instrucao` | "página com texto suspeito de instrução"; a marcação da IA também gera o alerta "página N tem texto com cara de instrução" |
 | No período de experiência, mapa e IA discordam nessa linha | "mapa e IA discordam" |
 
@@ -348,21 +363,23 @@ outro jeito).
   "conferido pela pessoa". Linha OK sem moeda recusa o arquivo, sem gravar nada, até a pessoa
   preencher a coluna Moeda. O vínculo é a coluna Nº e o Arquivo. Sem `--planilha`, entram só as linhas OK do sistema.
 - **Dentro do mesmo arquivo:** a mesma chave com o mesmo preço vira uma linha só, e o descarte
-  é contado no Resumo. A mesma chave com preço diferente é o conflito da seção 7.
+  é contado no Resumo. A mesma chave com preço diferente na mesma vigência é o conflito da seção 7;
+  em vigências diferentes (promoção e depois dela), são duas versões.
 - **Alerta de nome desalinhado:** se um arquivo traz mais de 30% de itens novos **e** mais de
   30% de itens sumidos do mesmo fornecedor, o Resumo avisa que os nomes podem ter mudado.
   Nesse caso, a pessoa confere antes de aprovar.
-- **Base completa:** o comando `exportar-base` gera a planilha com os preços vigentes de todos
-  os fornecedores.
+- **Base completa:** o comando `exportar-base` gera a planilha com o preço em vigor hoje e os já
+  marcados para depois, de todos os fornecedores, cada um com início e fim. O fim é o gravado
+  (promoção, saída de linha) ou o dia anterior ao preço seguinte. Item que saiu de linha não aparece.
 
 ## 10. Planilha de saída
 
 Uma tabela por informação, uma linha por produto × variação (Broman & Woo, 2018; formatos de
-importação do Odoo, Shopify, Oracle e Omie). A planilha de um envio tem quatro abas:
+importação do Odoo, Shopify, Oracle e Omie). A planilha de um envio tem cinco abas:
 
 **Preços:** as linhas lidas neste envio, prontas para importar.
 Colunas, nesta ordem: Nº (da linha dentro do arquivo) · Fornecedor · Código do fornecedor · Produto · Variação · Unidade ·
-Preço · Moeda · Vigência · Status · Prioridade · Motivo · Observação · Arquivo · Página.
+Preço · Moeda · Vigência início · Vigência fim · Status · Prioridade · Motivo · Observação · Arquivo · Página.
 Prioridade só existe em CONFERIR: "baixa" quando o preço foi achado e só a posição na linha do
 item, ou a leitura de imagem, impediu confirmar, ou quando o documento não traz preço para o item
 ("—", sob consulta, "N/A"); "alta" no resto, inclusive preço que a IA não conseguiu ler, com destaque mais forte. Observação traz a
@@ -370,8 +387,11 @@ condição escrita no documento ("De R$ 1.490,00", "sai de linha em 31/12/2026",
 
 **Mudanças:** o que este envio muda na base. Uma linha por item novo, alterado, em conflito
 ou sumido: Classificação · Fornecedor · Código do fornecedor · Produto · Variação · Preço
-anterior · Preço novo · Moeda · Variação (%) · Vigência anterior · Vigência nova. Os itens iguais não
+anterior · Preço novo · Moeda · Variação (%) · Vigência anterior · Vigência nova · Vigência nova até. Os itens iguais não
 entram nesta aba; aparecem só como contagem no Resumo.
+
+**Condições:** as condições gerais de cada arquivo, uma por linha: Fornecedor · Arquivo · Página ·
+Condição · Conferência ("achada no texto" ou "não achada no texto: confira").
 
 **Resumo:** uma linha por arquivo. Fornecedor · Arquivo · Páginas · Linhas · Para conferir ·
 Para conferir (prioridade alta) · Caminho · Estado do mapa · Novos · Iguais · Alterados · Conflitos · Sumidos · Duplicadas
@@ -459,7 +479,10 @@ Página em branco é ignorada; página repetida é pulada com alerta ("página N
   recusar, duplicado) contra o obtido, na ordem de envio do caso, aprovando cada resultado
   como a pessoa faria. O gabarito vem da aba "Preços" do `.xlsx` da pasta. As linhas casam
   por código e variação, produto e variação, código único ou semelhança, com a variação
-  comparada por partes; códigos diferentes nunca casam.
+  comparada por partes; códigos diferentes nunca casam. As linhas do gabarito com situação de
+  data também são medidas: promoção em vigor (fim na linha e o preço normal no dia seguinte),
+  promoção vencida e fora de linha (vão para conferir), sai de linha (fim na data). A linha do
+  preço depois da promoção não conta como linha a mais.
 - **Medição sem custo de API:** `avaliar.py --gravar DIR` grava os pedidos que iriam à IA, sem
   chamar a API; `--respostas DIR` repete respostas gravadas e mede o resto do sistema inteiro.
   Serve para desenvolver as regras sem gastar o orçamento da prova.

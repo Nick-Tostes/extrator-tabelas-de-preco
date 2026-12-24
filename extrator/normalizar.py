@@ -274,6 +274,12 @@ def encontrar_validade(texto_documento: str) -> date | None:
     return converter_periodo(m.group("quando"), fim=True) if m else None
 
 
+def trecho_de_data(bruto: str | None) -> str | None:
+    """O pedaço de `bruto` que é uma data ou um período, como está (sem acento e em minúsculas)."""
+    m = _QUANDO.search(texto(bruto))
+    return m.group(0) if m else None
+
+
 def data_confirmada(bruto: str | None, texto_documento: str, fim: bool = False) -> date | None:
     """A data de `bruto`, só se o mesmo valor estiver escrito no documento, em qualquer formato
     ("15/01/2027" se confirma com "Jan 15, 2027"; "Janeiro/2027", com "janeiro de 2027")."""

@@ -5,7 +5,7 @@ Nada entra em itens/versões sem aprovação (ver `aprovar`).
 
 import sqlite3
 from collections import Counter
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -27,14 +27,17 @@ CREATE TABLE IF NOT EXISTS versoes (
     id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES itens (id), preco TEXT NOT NULL,
     vigencia TEXT NOT NULL, arquivo_sha TEXT NOT NULL, gravado_em TEXT NOT NULL, moeda TEXT NOT NULL DEFAULT 'BRL');
 """
-COLUNAS_NOVAS = [("arquivos", "hash_linhas", "TEXT"), ("versoes", "moeda", "TEXT NOT NULL DEFAULT 'BRL'")]
+COLUNAS_NOVAS = [("arquivos", "hash_linhas", "TEXT"), ("versoes", "moeda", "TEXT NOT NULL DEFAULT 'BRL'"),
+                 ("versoes", "vigencia_fim", "TEXT")]
 
 
 MOTIVO_PESSOA = "conferido pela pessoa"
 
 
 def _codigos_unicos(linhas: list[Linha]) -> set[str]:
-    contagem = Counter(texto(l.codigo) for l in linhas if l.codigo and l.preco is not None)
+    """Códigos de um só item no arquivo (o item pode ter duas linhas: a promoção e o preço depois dela)."""
+    itens = {(texto(l.codigo), texto(l.produto), texto(l.variacao)) for l in linhas if l.codigo and l.preco is not None}
+    contagem = Counter(codigo for codigo, _, _ in itens)
     return {c for c, n in contagem.items() if n == 1 and c}
 
 
@@ -138,7 +141,8 @@ class Base:
                 continue
             vigencia = linha.vigencia or hoje
             dados = dict(fornecedor=linha.fornecedor, codigo=linha.codigo, produto=linha.produto,
-                         variacao=linha.variacao, preco_novo=linha.preco, moeda=linha.moeda, vigencia_nova=linha.vigencia)
+                         variacao=linha.variacao, preco_novo=linha.preco, moeda=linha.moeda, vigencia_nova=linha.vigencia,
+                         vigencia_fim_nova=linha.vigencia_fim)
             achado = self._item_da_linha(forn_chave, linha, unicos)
             if achado is None:
                 chaves.add(chave(forn_chave, linha.codigo, linha.produto, linha.variacao))
@@ -214,22 +218,36 @@ class Base:
                         vigencia = max(vigencia, vigencia_anterior)
                     elif vigencia <= vigencia_anterior:
                         continue
-                self.con.execute("INSERT INTO versoes (item_id, preco, moeda, vigencia, arquivo_sha, gravado_em) "
-                                 "VALUES (?, ?, ?, ?, ?, ?)",
-                                 (item, str(linha.preco), linha.moeda, vigencia.isoformat(), sha, quando.isoformat()))
+                fim = linha.vigencia_fim.isoformat() if linha.vigencia_fim else None
+                self.con.execute("INSERT INTO versoes (item_id, preco, moeda, vigencia, vigencia_fim, arquivo_sha, "
+                                 "gravado_em) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                 (item, str(linha.preco), linha.moeda, vigencia.isoformat(), fim, sha,
+                                  quando.isoformat()))
             r.aprovado_em = quando
             self.con.execute("UPDATE arquivos SET aprovado_em = ?, resultado = ? WHERE sha256 = ?",
                              (quando.isoformat(), r.model_dump_json(), sha))
         return r
 
-    def vigentes(self) -> list[Linha]:
-        """Preço mais recente de cada item da base."""
+    def vigentes(self, hoje: date | None = None) -> list[Linha]:
+        """O preço em vigor em `hoje` e os que já estão marcados para depois, cada um com início e fim.
+
+        O fim é o gravado (promoção, saída de linha) ou o dia anterior ao preço seguinte. Item cujo
+        último preço acabou antes de `hoje` (saiu de linha) não aparece."""
+        hoje = hoje or date.today()
         sql = """
-            SELECT i.fornecedor, i.codigo, i.produto, i.variacao, i.unidade, v.preco, v.moeda, v.vigencia
-            FROM itens i
-            JOIN versoes v ON v.id = (SELECT id FROM versoes WHERE item_id = i.id
-                                      ORDER BY vigencia DESC, id DESC LIMIT 1)
-            ORDER BY i.fornecedor, i.produto, i.variacao"""
-        return [Linha(fornecedor=f, codigo=c, produto=p, variacao=v, unidade=u, preco=Decimal(preco), moeda=moeda,
-                      preco_texto=preco, vigencia=date.fromisoformat(vig), pagina=0, arquivo="base")
-                for f, c, p, v, u, preco, moeda, vig in self.con.execute(sql)]
+            SELECT i.id, i.fornecedor, i.codigo, i.produto, i.variacao, i.unidade, v.preco, v.moeda, v.vigencia,
+                   v.vigencia_fim
+            FROM itens i JOIN versoes v ON v.item_id = i.id
+            ORDER BY i.fornecedor, i.produto, i.variacao, i.id, v.vigencia, v.id"""
+        versoes = self.con.execute(sql).fetchall()
+        saida = []
+        for n, (item, f, c, p, v, u, preco, moeda, inicio, fim) in enumerate(versoes):
+            fim = date.fromisoformat(fim) if fim else None
+            seguinte = versoes[n + 1] if n + 1 < len(versoes) and versoes[n + 1][0] == item else None
+            if seguinte is not None:
+                fim = min(filter(None, [fim, date.fromisoformat(seguinte[8]) - timedelta(days=1)]))
+            if fim is None or fim >= hoje:
+                saida.append(Linha(fornecedor=f, codigo=c, produto=p, variacao=v, unidade=u, preco=Decimal(preco),
+                                   moeda=moeda, preco_texto=preco, vigencia=date.fromisoformat(inicio),
+                                   vigencia_fim=fim, pagina=0, arquivo="base"))
+        return saida

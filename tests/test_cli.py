@@ -23,7 +23,7 @@ def test_processar_aprovar_e_exportar(tmp_path, monkeypatch, capsys):
     assert "tabela.pdf: aprovado (4 novos" in capsys.readouterr().out
 
     cli.main(["exportar-base", "--saida", str(tmp_path / "base.xlsx")])
-    assert "base: 4 itens" in capsys.readouterr().out
+    assert "base: 4 preços" in capsys.readouterr().out
     base.fechar()
 
 

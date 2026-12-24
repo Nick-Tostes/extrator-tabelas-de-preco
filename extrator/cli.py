@@ -76,7 +76,7 @@ def _exportar(args) -> None:
     ctx = _contexto(com_ia=False)
     linhas = ctx.base.vigentes()
     escrever_base(args.saida, linhas)
-    print(f"base: {len(linhas)} itens em {args.saida}")
+    print(f"base: {len(linhas)} preços em {args.saida}")
 
 
 def main(argv: list[str] | None = None) -> None:

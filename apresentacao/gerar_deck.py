@@ -251,7 +251,7 @@ s = slide_conteudo(9, "Construir", "Cada tabela custa centavos, mesmo sem o mapa
                    "1 min. Ser direto: a ideia do mapa (layout que se repete passa a rodar sem IA) funciona nos PDFs "
                    "sintéticos (apresentacao/demo_mapa.py), mas fechou 1 vez em 68 arquivos da prova. O custo por "
                    "tabela já é baixo, então o mapa é melhoria, e o sistema não depende dele.")
-numero(s, MARGEM, TOPO, Inches(5.8), "US$ 0,10", "O PDF do case, com 5 páginas e 104 linhas.")
+numero(s, MARGEM, TOPO, Inches(5.8), "US$ 0,11", "O PDF do case, com 5 páginas e 105 linhas.")
 numero(s, MARGEM, TOPO + Inches(2.1), Inches(5.8), "US$ 0,01 a 0,02", "Uma tabela curta, de 1 página.")
 cartao(s, Inches(6.9), TOPO, LARGURA - MARGEM - Inches(6.9), Inches(3.6), "1 em 68",
        "Quando o mapa concorda com a IA em 3 tabelas aprovadas, aquele layout passa a ser lido sem IA, de graça. "
@@ -264,7 +264,8 @@ s = slide_conteudo(10, "Construir", "Do PDF do case à planilha conferida, ao vi
                    "1) .venv/Scripts/python -m extrator processar \"<PDF do case>\" --saida saida/demo.xlsx\n"
                    "2) Abrir a planilha: aba Preços, filtrar Status = CONFERIR, mostrar motivo e prioridade "
                    "(errata, Grade 2 fora do padrão, sob consulta, página de imagem).\n"
-                   "3) Abas Mudanças e Resumo: custo, caminho, alertas.\n"
+                   "3) Vigência início e fim: a promoção do Alecrim em duas linhas e o Travertino saindo de linha "
+                   "em 31/03/2027. Abas Mudanças, Condições (IPI, frete, tecido do cliente) e Resumo.\n"
                    "4) .venv/Scripts/python -m extrator aprovar \"<PDF do case>\" e exportar-base.\n"
                    "Plano B: a planilha já gerada, na pasta de entrega.")
 for i, passo in enumerate(["Rodar o extrator no PDF do case", "Abrir a planilha e filtrar CONFERIR",
@@ -285,8 +286,8 @@ s = slide_conteudo(11, "Construir", "Testado em 105 PDFs, e tudo se repete de gr
 w = colunas(3)
 for i, (valor, tit, corpo) in enumerate([
     ("105", "PDFs de teste", "96 fictícios, criados com ajuda de IA, 8 recortes de tabelas reais e o PDF do case."),
-    ("US$ 4,67", "Prova cega inteira", "Inclui a planilha do case. A chave é só do projeto, com teto de US$ 5."),
-    ("284", "Testes automáticos", "Cada resposta da IA fica gravada: rodar de novo dá o mesmo resultado, sem custo."),
+    ("US$ 4,67", "Prova cega inteira", "Inclui uma rodada no PDF do case. A chave é só do projeto, com teto de US$ 5."),
+    ("294", "Testes automáticos", "Cada resposta da IA fica gravada: rodar de novo dá o mesmo resultado, sem custo."),
 ]):
     cartao(s, MARGEM + i * (w + VAO), TOPO, w, Inches(3.6), tit, corpo, destaque=i == 0, numero=valor)
 
@@ -295,18 +296,21 @@ s = slide_conteudo(12, "Construir", "Nenhum preço errado saiu como OK, em 569 m
                    "1,5 min. Abrir e fechar no zero. O desenvolvimento não é prova cega: as regras foram ajustadas "
                    "com ele, e o PDF do case faz parte dele. Os erros calados que a prova cega achou (coluna em "
                    "dólar lida como real, vírgula decimal lida como milhar) viraram regra geral e teste. A taxa de "
-                   "conferência é alta de propósito, e a maior parte é de prioridade baixa.")
+                   "conferência é alta de propósito, e a maior parte é de prioridade baixa. O 18 de 18 mede o que o quadro "
+                   "de correções do case pede: promoção em duas linhas, saída de linha com data fim, fora de linha "
+                   "para conferir.")
 primeira = Inches(2.3)
 w = (UTIL - primeira - 3 * VAO) / 3
 for i, (valor, legenda) in enumerate([
     ("0", "Erro silencioso: preço errado marcado como OK."),
     ("568 de 569", "Preços certos. O que faltou estava numa página escaneada."),
-    ("40,9%", "Das linhas para conferir. Só 3,3% em prioridade alta."),
+    ("41,4%", "Das linhas para conferir. Só 3,3% em prioridade alta."),
     ("99 de 99", "No PDF do case, com 12 linhas para conferir."),
 ]):
     x = MARGEM if i == 0 else MARGEM + primeira + VAO + (i - 1) * (w + VAO)
     numero(s, x, TOPO + Inches(0.1), primeira if i == 0 else w, valor, legenda, DESTAQUE if i == 0 else TINTA, 44)
 texto(s, MARGEM, TOPO + Inches(2.6), UTIL, Inches(1.6), [
+    "Promoções e saídas de linha: 18 de 18 com a vigência ou o status certo.",
     "Prova cega: 6 rodadas e 91 envios, sem ajuste no meio. O que ela achou virou regra geral e teste.",
     ("Preço que o sistema não consegue confirmar vai para a pessoa, nunca direto para a base.", DESTAQUE),
 ], 20, TINTA, espaco=14)

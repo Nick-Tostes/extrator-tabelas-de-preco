@@ -46,6 +46,7 @@ class Linha(BaseModel):
     preco_texto: str
     moeda: str | None = "BRL"  # nada: o documento não diz a moeda
     vigencia: date | None = None
+    vigencia_fim: date | None = None  # promoção que acaba, item que sai de linha
     pagina: int
     arquivo: str
     status: Status = "OK"
@@ -69,12 +70,20 @@ class Mudanca(BaseModel):
     moeda: str | None = "BRL"  # nada: o documento não diz a moeda
     vigencia_anterior: date | None = None
     vigencia_nova: date | None = None
+    vigencia_fim_nova: date | None = None
 
     @property
     def variacao_pct(self) -> Decimal | None:
         if self.preco_anterior and self.preco_novo is not None:
             return (self.preco_novo - self.preco_anterior) / self.preco_anterior * 100
         return None
+
+
+class Condicao(BaseModel):
+    """Condição geral do documento (imposto, frete, pagamento), como está escrita."""
+    pagina: int
+    texto: str
+    confirmada: bool  # o texto está na página
 
 
 class ResultadoArquivo(BaseModel):
@@ -88,6 +97,7 @@ class ResultadoArquivo(BaseModel):
     paginas: int = 0
     caminho: Caminho
     linhas: list[Linha] = Field(default_factory=list)
+    condicoes: list[Condicao] = Field(default_factory=list)
     mudancas: list[Mudanca] = Field(default_factory=list)
     descartadas: int = 0
     tokens_entrada: int = 0

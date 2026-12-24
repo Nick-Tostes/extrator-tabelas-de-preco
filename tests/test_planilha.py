@@ -34,7 +34,7 @@ def _abrir(tmp_path, resultados):
 
 def test_abas_e_cabecalho(tmp_path):
     wb = _abrir(tmp_path, [_resultado()])
-    assert wb.sheetnames == ["Preços", "Mudanças", "Resumo", "Legenda"]
+    assert wb.sheetnames == ["Preços", "Mudanças", "Condições", "Resumo", "Legenda"]
     assert [c.value for c in wb["Preços"][1]] == COLUNAS_PRECOS
 
 
