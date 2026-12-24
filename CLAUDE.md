@@ -4,7 +4,7 @@
 Case prático do processo seletivo da Novo Ambiente (Analista de IA e Automação de Processos): ler tabelas de preço de fornecedores em PDF e gerar planilha com produto, variação e preço.
 
 ## Stack
-Python 3.12 · pdfplumber · SDK Anthropic · pydantic · openpyxl · FastAPI · pytest. Sem banco.
+Python 3.12 · pdfplumber · SDK Anthropic · pydantic · openpyxl · SQLite · pytest.
 Design: `_docs/specs/2026-12-22-extrator-de-precos-design.md`.
 
 ## Comandos
@@ -28,4 +28,5 @@ Design: `_docs/specs/2026-12-22-extrator-de-precos-design.md`.
 
 ## Onde mora o quê
 - `_docs/plans/` — planos de implementação aprovados antes do código.
-<2-3 linhas de mapa: onde estão as partes principais do código>
+- `extrator/` — o sistema (portão, leitura, IA, conferência, base, mapa, planilha, CLI); `tests/` — testes e ataques.
+- `avaliar.py` e `gravacao.py` — medição contra gabarito e repetição das respostas da IA sem custo.

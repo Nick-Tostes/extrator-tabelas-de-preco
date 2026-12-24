@@ -4,6 +4,8 @@ Lê a tabela de preço que o fornecedor manda em PDF e devolve uma planilha com 
 medidas e preço. Cada linha sai como **OK** ou **CONFERIR**, com o motivo. Nada entra na base de preços
 sem a aprovação de uma pessoa.
 
+A apresentação do case está em [`apresentacao/`](apresentacao/Extrator%20de%20tabelas%20de%20pre%C3%A7o.pdf).
+
 A métrica que importa é o **erro silencioso**: preço errado marcado como OK. É o erro que chega
 ao sistema sem ninguém perceber. Preço que o sistema não consegue confirmar vai para conferir.
 
@@ -12,7 +14,7 @@ ao sistema sem ninguém perceber. Preço que o sistema não consegue confirmar v
 | Conjunto | Preços esperados | Certos | Erro silencioso | Linhas para conferir | Custo |
 |---|---|---|---|---|---|
 | Desenvolvimento (31 casos com gabarito) | 569 | 568 | 0 | 41,4% (3,3% em prioridade alta) | US$ 0,57 no total |
-| PDF de exemplo do case (5 páginas) | 99 | 99 | 0 | 12 de 105 linhas | US$ 0,11 |
+| PDF de exemplo do case (5 páginas) | 99 | 99 | 0 | 12 de 105 linhas | US$ 0,14 |
 
 As 18 linhas do gabarito com promoção, saída de linha ou fora de linha saem certas: a promoção em
 vigor vira duas linhas (o preço da promoção até o fim e o normal a partir do dia seguinte), o
@@ -32,6 +34,9 @@ A taxa de conferência é alta de propósito. A maior parte é de prioridade bai
 achado no texto, mas a posição na tabela não se confirmou, ou a página é uma imagem.
 
 ## Como rodar
+
+Precisa de Python 3.12 e de uma chave da API da Anthropic. Os comandos abaixo são do Windows; no
+Linux e no macOS, troque `.venv/Scripts/python` por `.venv/bin/python` e `copy` por `cp`.
 
 ```bash
 python -m venv .venv
@@ -153,7 +158,7 @@ extrator/      leitura, IA, conferência, base, mapa, planilha e linha de comand
 tests/         testes de unidade, ataques/ e fabrica/ (gera os PDFs de teste)
 avaliar.py     medição contra gabarito
 gravacao.py    grava e repete as respostas da IA, para medir de novo sem custo
-apresentacao/  fluxos e demonstração do mapa
+apresentacao/  deck, fluxos, resumo das ferramentas e demonstração do mapa
 _docs/         especificação e planos
 ```
 
