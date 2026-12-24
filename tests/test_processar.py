@@ -501,3 +501,15 @@ def test_item_riscado_vai_para_conferir_com_prioridade_alta(ctx):
     ctx.ia.linhas = linhas
     r = processar_arquivo("r.pdf", pdf_linhas(), ctx, AGORA)
     assert MOTIVO_RISCADO in r.linhas[0].motivos and prioridade(r.linhas[0]) == "alta"
+
+
+def test_riscado_dito_so_na_observacao_tambem_vai_para_prioridade_alta(ctx):
+    from extrator.conferencia import prioridade
+    from extrator.processar import MOTIVO_RISCADO
+    linhas = linhas_ia(ITENS)
+    linhas[0] = linhas[0].model_copy(update={"observacao": "Preço 2.980,00 riscado e reescrito à mão"})
+    linhas[1] = linhas[1].model_copy(update={"observacao": "Item sem risco de ruptura"})
+    ctx.ia.linhas = linhas
+    r = processar_arquivo("r.pdf", pdf_linhas(), ctx, AGORA)
+    assert MOTIVO_RISCADO in r.linhas[0].motivos and prioridade(r.linhas[0]) == "alta"
+    assert MOTIVO_RISCADO not in r.linhas[1].motivos

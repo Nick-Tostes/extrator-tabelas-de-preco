@@ -31,6 +31,7 @@ MOTIVO_FORA_DE_CONTEXTO = "página marcada como fora de contexto"
 MOTIVO_NAO_E_TABELA = "o documento pode não ser uma tabela de preços de fornecedor"
 MOTIVO_SEM_MOEDA = "moeda não identificada no documento"
 MOTIVO_RISCADO = "item ou preço riscado no documento"
+_RISCADO = re.compile(r"\briscad[oa]s?\b")
 ALERTA_SEM_MOEDA = "moeda não identificada: preencha a coluna Moeda antes de aprovar"
 RECUSA_NAO_E_TABELA = "Este arquivo não parece ser uma tabela de preços de fornecedor."
 RECUSA_SEM_PRECOS = "Não encontrei preços neste arquivo."
@@ -266,7 +267,7 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
             linha.marcar(MOTIVO_FORA_DE_CONTEXTO)
         if linha.moeda is None:
             linha.marcar(MOTIVO_SEM_MOEDA)
-        if l.riscado:
+        if l.riscado or _RISCADO.search(texto(l.observacao or "")):  # a IA às vezes só diz na observação
             linha.marcar(MOTIVO_RISCADO)
         if not ext.e_tabela:
             linha.marcar(MOTIVO_NAO_E_TABELA)

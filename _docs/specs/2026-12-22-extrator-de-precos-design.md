@@ -183,7 +183,7 @@ marca a linha como CONFERIR e acrescenta um motivo legível.
 | Tabela vencida (data de validade no texto já passou) | "tabela vencida em dd/mm/aaaa" (todas as linhas) |
 | O preço não tem número, ou é zero (sob consulta, esgotado, "—") | "sem preço no documento: '…'" |
 | O preço veio vazio: a IA não conseguiu ler | "preço não lido no documento" (prioridade alta) |
-| Item ou preço riscado no documento (preço riscado não vale; vale o novo escrito ao lado) | "item ou preço riscado no documento" (prioridade alta) |
+| Item ou preço riscado no documento (preço riscado não vale; vale o novo escrito ao lado), pelo campo `riscado` da IA ou pela observação dela dizer "riscado" | "item ou preço riscado no documento" (prioridade alta) |
 | O preço tem número, mas não se converte | "preço ilegível: '…'" |
 | Promoção com data de fim já passada | "promoção vencida em dd/mm/aaaa; usado o preço normal" (o preço passa a ser o `preco_normal_texto`; sem ele, só "promoção vencida em dd/mm/aaaa") |
 | Data de fim da promoção que não está no texto nem em página de imagem | "fim da promoção '…' não confirmado no documento" |

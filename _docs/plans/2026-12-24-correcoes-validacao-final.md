@@ -63,3 +63,11 @@ feedback assume isso.
   ficaram em prioridade baixa em vez de alta.
 - Sem mudança: Nordvik, Zanzara e Urucuiana continuam com quase tudo para conferir. A causa não é
   a do cabeçalho com moeda.
+
+## Depois (v0.2.4, aprovado em 24/12/2026)
+
+- Riscado também pela observação: quando a observação da IA diz "riscado", a linha vai para
+  conferir com "item ou preço riscado no documento" (alta), mesmo sem o campo marcado.
+- Replay: Rua do Engenho volta a 3 linhas em prioridade alta. No desenvolvimento, 31 de 31, 568 de
+  569 e 0 erro silencioso; a prioridade alta passa de 3,0% para 3,3%. São os 2 preços reescritos à
+  mão do Bem-Te-Quer (Sofá Dona Flor e Poltrona Cafezinho).
