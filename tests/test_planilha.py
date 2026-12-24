@@ -40,10 +40,10 @@ def test_abas_e_cabecalho(tmp_path):
 
 def test_preco_e_numero_e_vigencia_e_data(tmp_path):
     ws = _abrir(tmp_path, [_resultado()])["Preços"]
-    assert float(ws["G2"].value) == 189.9
-    assert ws["G2"].number_format == FORMATO_PRECO
-    assert ws["H2"].value == "BRL"
-    assert ws["I2"].value.date() == date(2026, 12, 1)
+    assert float(ws["L2"].value) == 189.9
+    assert ws["L2"].number_format == FORMATO_PRECO
+    assert ws["M2"].value == "BRL"
+    assert ws["N2"].value.date() == date(2026, 12, 1)
 
 
 def test_texto_com_igual_nao_vira_formula(tmp_path):

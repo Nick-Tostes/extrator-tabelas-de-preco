@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from extrator import config
-from extrator.ia import LinhaIA
+from extrator.ia import LegendaIA, LinhaIA
 from extrator.modelos import Pagina
 from extrator.normalizar import Formato, converter_preco, texto
 
@@ -30,6 +30,11 @@ class Mapa(BaseModel):
     col_codigo: str | None = None
     col_variacao: str | None = None
     col_unidade: str | None = None
+    col_medidas: str | None = None
+    # o que só a IA acha no documento: guardado da leitura que criou o mapa
+    ordem_medidas: str | None = None
+    unidade_medidas: str | None = None
+    legendas: list[LegendaIA] = Field(default_factory=list)
     colunas_preco: list[str] = Field(default_factory=list)
     herdar_produto: bool = False
     formato_preco: Literal["br", "us"] = "br"
@@ -97,8 +102,8 @@ def aplicar(mapa: Mapa, paginas: list[Pagina]) -> list[LinhaIA]:
                     produto = ultimo_produto
                 if not produto:
                     continue
-                comum = dict(produto=produto, codigo=celula(mapa.col_codigo),
-                             unidade=celula(mapa.col_unidade), pagina=pagina.numero)
+                comum = dict(produto=produto, codigo=celula(mapa.col_codigo), unidade=celula(mapa.col_unidade),
+                             medidas=celula(mapa.col_medidas), pagina=pagina.numero)
                 if mapa.modo == "linhas":
                     preco = celula(mapa.col_preco)
                     if preco and converter_preco(preco, mapa.formato_preco) is not None:

@@ -183,3 +183,29 @@ def test_casos_mede_as_situacoes_de_data_e_nao_conta_o_preco_depois_da_promocao_
         [_lc("A1", "Banqueta", "Freijó", "1390"), _lc("A2", "Mesa", "Travertino", "2350"), _lc("A3", "Luz", "Cobre", "380")],
         esperadas)
     assert (sem_datas["datas_certas"], sem_datas["certas"]) == (0, 3)
+
+
+def test_casos_mede_medidas_e_material_quando_o_gabarito_tem_as_colunas():
+    d = lambda *v: tuple(None if x is None else Decimal(str(x)) for x in v)
+    novo = lambda e, grade, med: {**e, "grade": grade, "largura": med[0], "profundidade": med[1], "altura": med[2]}
+    esperadas = [
+        novo(_esp("S1", "Sofá", "2 lugares, Linho", Decimal("10"), Decimal("10")), "Grade 1", d(180, 95, 80)),
+        novo(_esp("S2", "Sofá", "3 lugares, Bouclé", Decimal("12"), Decimal("12")), "Grade 2", d(220, 95, 80)),
+        novo(_esp("M1", "Mesa", "Freijó", Decimal("8"), Decimal("8")), None, d(None, None, None)),
+    ]
+    s1, s2, mesa = _lc("S1", "Sofá", "2 lugares, Grade 1", "10"), _lc("S2", "Sofá", "3 lugares, Grade 2", "12"), \
+        _lc("M1", "Mesa", "Freijó", "8")
+    s1.variacao_material, s1.grade = "2 lugares, Linho", "Grade 1"  # s2 ficou com o código
+    s1.largura, s1.profundidade, s1.altura = d(180, 95, 80)
+    s2.largura, s2.profundidade, s2.altura = d(220, 95, 81)
+    mesa.largura = Decimal(100)  # o gabarito não tem medidas para a mesa
+    c = avaliar.comparar_casos([s1, s2, mesa], esperadas)
+    assert c["certas"] == 3  # casou pela variação com o código quando não casou pela do material
+    assert (c["medidas_certas"], c["medidas_esperadas"]) == (1, 3)
+    assert (c["material_certo"], c["material_esperado"]) == (1, 2)
+
+
+def test_gabarito_antigo_nao_conta_medidas_nem_material():
+    c = avaliar.comparar_casos([_lc("A1", "Painel", "15 mm", "10")],
+                               [_esp("A1", "Painel", "15 mm", Decimal("10"), Decimal("10"))])
+    assert (c["medidas_esperadas"], c["material_esperado"]) == (0, 0)

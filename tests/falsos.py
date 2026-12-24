@@ -44,7 +44,8 @@ class IAFalsa:
 
     def __init__(self, fornecedor, linhas, cnpj=None, vigencia_inicio=None, valida_ate=None, paginas_falhas=None,
                  e_tabela=True, paginas_fora_de_contexto=None, paginas_com_instrucao=None,
-                 motivo_se_nao_for_tabela=None, moeda="BRL", condicoes=None):
+                 motivo_se_nao_for_tabela=None, moeda="BRL", condicoes=None,
+                 legendas=None, ordem_medidas=None, unidade_medidas=None):
         self.fornecedor, self.linhas, self.cnpj = fornecedor, linhas, cnpj
         self.vigencia_inicio, self.valida_ate, self.e_tabela = vigencia_inicio, valida_ate, e_tabela
         self.paginas_falhas = paginas_falhas or []
@@ -53,6 +54,7 @@ class IAFalsa:
         self.motivo_se_nao_for_tabela = motivo_se_nao_for_tabela
         self.moeda = moeda
         self.condicoes = condicoes or []
+        self.legendas, self.ordem_medidas, self.unidade_medidas = legendas or [], ordem_medidas, unidade_medidas
         self.chamadas = 0
         self.paginas_vistas = []
 
@@ -64,7 +66,8 @@ class IAFalsa:
                            paginas_fora_de_contexto=list(self.paginas_fora_de_contexto),
                            paginas_com_instrucao=list(self.paginas_com_instrucao),
                            motivo_se_nao_for_tabela=self.motivo_se_nao_for_tabela, moeda=self.moeda,
-                           condicoes=list(self.condicoes),
+                           condicoes=list(self.condicoes), legendas=list(self.legendas),
+                           ordem_medidas=self.ordem_medidas, unidade_medidas=self.unidade_medidas,
                            linhas=list(self.linhas), tokens_entrada=1000, tokens_saida=200, paginas_falhas=list(self.paginas_falhas))
 
 

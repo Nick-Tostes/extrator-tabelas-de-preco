@@ -28,7 +28,9 @@ CREATE TABLE IF NOT EXISTS versoes (
     vigencia TEXT NOT NULL, arquivo_sha TEXT NOT NULL, gravado_em TEXT NOT NULL, moeda TEXT NOT NULL DEFAULT 'BRL');
 """
 COLUNAS_NOVAS = [("arquivos", "hash_linhas", "TEXT"), ("versoes", "moeda", "TEXT NOT NULL DEFAULT 'BRL'"),
-                 ("versoes", "vigencia_fim", "TEXT")]
+                 ("versoes", "vigencia_fim", "TEXT"), *((("itens", c, "TEXT") for c in (
+                     "variacao_material", "grade", "medidas", "largura", "profundidade", "altura")))]
+_DESCRICAO = ("variacao_material", "grade", "medidas", "largura", "profundidade", "altura")
 
 
 MOTIVO_PESSOA = "conferido pela pessoa"
@@ -141,7 +143,7 @@ class Base:
                 continue
             vigencia = linha.vigencia or hoje
             dados = dict(fornecedor=linha.fornecedor, codigo=linha.codigo, produto=linha.produto,
-                         variacao=linha.variacao, preco_novo=linha.preco, moeda=linha.moeda, vigencia_nova=linha.vigencia,
+                         variacao=linha.variacao, variacao_material=linha.variacao_material, preco_novo=linha.preco, moeda=linha.moeda, vigencia_nova=linha.vigencia,
                          vigencia_fim_nova=linha.vigencia_fim)
             achado = self._item_da_linha(forn_chave, linha, unicos)
             if achado is None:
@@ -163,14 +165,15 @@ class Base:
                 linha.marcar(MOTIVO_CONFLITO_BASE)
             mudancas.append(Mudanca(classificacao=classificacao, preco_anterior=preco,
                                     vigencia_anterior=vigencia_anterior, **dados))
-        da_base = self.con.execute("SELECT chave, fornecedor, codigo, produto, variacao, id FROM itens "
-                                   "WHERE fornecedor_chave = ?", (forn_chave,)).fetchall()
-        for k, fornecedor, codigo, produto, variacao, item_id in da_base:
+        da_base = self.con.execute("SELECT chave, fornecedor, codigo, produto, variacao, variacao_material, id "
+                                   "FROM itens WHERE fornecedor_chave = ?", (forn_chave,)).fetchall()
+        for k, fornecedor, codigo, produto, variacao, variacao_material, item_id in da_base:
             if k in chaves:
                 continue
             preco, vigencia = self._ultima_versao(item_id)
             mudancas.append(Mudanca(classificacao="sumiu", fornecedor=fornecedor, codigo=codigo, produto=produto,
-                                    variacao=variacao, preco_anterior=preco, vigencia_anterior=vigencia))
+                                    variacao=variacao, variacao_material=variacao_material, preco_anterior=preco,
+                                    vigencia_anterior=vigencia))
         return mudancas
 
     def aprovar(self, sha: str, quando: datetime, revisao: dict[int, Revisada] | None = None) -> ResultadoArquivo:
@@ -210,7 +213,9 @@ class Base:
                         "VALUES (?, ?, ?, ?, ?, ?, ?)",
                         (k, forn_chave, linha.fornecedor, linha.codigo, linha.produto, linha.variacao, linha.unidade),
                     ).lastrowid
+                    self._descrever(item, linha)
                 else:
+                    self._descrever(item, linha)  # material e medidas: vale o da tabela mais recente aprovada
                     preco, vigencia_anterior = self._ultima_versao(item)
                     if preco == linha.preco:
                         continue
@@ -228,6 +233,11 @@ class Base:
                              (quando.isoformat(), r.model_dump_json(), sha))
         return r
 
+    def _descrever(self, item: int, linha: Linha) -> None:
+        valores = [getattr(linha, c) for c in _DESCRICAO]
+        self.con.execute(f"UPDATE itens SET {', '.join(f'{c} = ?' for c in _DESCRICAO)} WHERE id = ?",
+                         [None if v is None else str(v) for v in valores] + [item])
+
     def vigentes(self, hoje: date | None = None) -> list[Linha]:
         """O preço em vigor em `hoje` e os que já estão marcados para depois, cada um com início e fim.
 
@@ -236,12 +246,12 @@ class Base:
         hoje = hoje or date.today()
         sql = """
             SELECT i.id, i.fornecedor, i.codigo, i.produto, i.variacao, i.unidade, v.preco, v.moeda, v.vigencia,
-                   v.vigencia_fim
+                   v.vigencia_fim, i.variacao_material, i.grade, i.medidas, i.largura, i.profundidade, i.altura
             FROM itens i JOIN versoes v ON v.item_id = i.id
             ORDER BY i.fornecedor, i.produto, i.variacao, i.id, v.vigencia, v.id"""
         versoes = self.con.execute(sql).fetchall()
         saida = []
-        for n, (item, f, c, p, v, u, preco, moeda, inicio, fim) in enumerate(versoes):
+        for n, (item, f, c, p, v, u, preco, moeda, inicio, fim, *descricao) in enumerate(versoes):
             fim = date.fromisoformat(fim) if fim else None
             seguinte = versoes[n + 1] if n + 1 < len(versoes) and versoes[n + 1][0] == item else None
             if seguinte is not None:
@@ -249,5 +259,5 @@ class Base:
             if fim is None or fim >= hoje:
                 saida.append(Linha(fornecedor=f, codigo=c, produto=p, variacao=v, unidade=u, preco=Decimal(preco),
                                    moeda=moeda, preco_texto=preco, vigencia=date.fromisoformat(inicio),
-                                   vigencia_fim=fim, pagina=0, arquivo="base"))
+                                   vigencia_fim=fim, pagina=0, arquivo="base", **dict(zip(_DESCRICAO, descricao))))
         return saida

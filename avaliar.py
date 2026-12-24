@@ -30,7 +30,8 @@ from extrator.normalizar import SEPARADOR_PARTES, converter_periodo, converter_p
 from extrator.processar import Contexto, aprovar, processar_arquivo
 
 METRICAS = ["esperadas", "certas", "preco_errado", "faltando", "a_mais", "erro_silencioso", "datas_esperadas",
-            "datas_certas"]
+            "datas_certas", "medidas_esperadas", "medidas_certas", "material_esperado", "material_certo"]
+_DIMENSOES = ("largura", "profundidade", "altura")
 SITUACOES_DE_DATA = ("promoção", "sai de linha", "fora de linha")
 CAMPOS = ["arquivo", "caso", "status_esperado", "status_obtido", "status_ok", "caminho", *METRICAS, "linhas", "para_conferir", "pct_conferir",
           "conferir_alta", "tokens_entrada", "tokens_saida", "custo_usd", "segundos", "alertas"]
@@ -69,6 +70,8 @@ def ler_gabarito_xlsx(caminho: Path) -> dict[str, list[dict]]:
     """Linhas da aba "Preços", agrupadas por arquivo."""
     linhas = list(openpyxl.load_workbook(caminho, data_only=True)["Preços"].iter_rows(values_only=True))
     cabecalho = linhas[0]
+    colunas_novas = {"grade": "Grade do fornecedor", "largura": "Largura (cm)", "profundidade": "Profundidade (cm)",
+                     "altura": "Altura (cm)"}  # gabarito dos testes de medidas e material
     por_arquivo: dict[str, list[dict]] = {}
     for valores in linhas[1:]:
         l = dict(zip(cabecalho, valores))
@@ -78,7 +81,8 @@ def ler_gabarito_xlsx(caminho: Path) -> dict[str, list[dict]]:
         por_arquivo.setdefault(l["Arquivo"], []).append({
             "codigo": l["Código"], "produto": l["Produto"] or "", "variacao": l["Variação"] or "",
             "medidas": l["Medidas"] or "", "impresso": preco(l["Preço impresso"]),
-            "preco": preco(l["Preço correto"]), "situacao": l.get("Situação") or "", "obs": l.get("Observação") or ""})
+            "preco": preco(l["Preço correto"]), "situacao": l.get("Situação") or "", "obs": l.get("Observação") or "",
+            **{k: (l[c] or None) if k == "grade" else preco(l[c]) for k, c in colunas_novas.items() if c in cabecalho}})
     return por_arquivo
 
 
@@ -118,6 +122,10 @@ def _data_certa(e: dict, linha: Linha | None, depois: list[Linha], hoje: date) -
             and any(d.preco == normal and d.vigencia == fim + timedelta(days=1) for d in depois))
 
 
+def _mesma_medida(a: Decimal | None, b: Decimal | None) -> bool:
+    return a == b if a is None or b is None else abs(a - b) <= Decimal("0.01")
+
+
 def comparar_casos(linhas: list[Linha], esperadas: list[dict], hoje: date | None = None) -> Counter:
     """Casa cada linha com a do gabarito: código+variação, produto+variação, código único, mesmo código com uma
     variação contida na outra (candidato único), semelhança >= 0,5 sem empate.
@@ -132,16 +140,18 @@ def comparar_casos(linhas: list[Linha], esperadas: list[dict], hoje: date | None
     casadas: dict[int, dict] = {}
     unico = lambda cods, c: c and sum(texto(x) == texto(c) for x in cods if x) == 1
     cods_l, cods_e = [l.codigo for l in linhas], [e["codigo"] for e in esperadas]
+    # a variação com o material primeiro, depois a com o código, como está no PDF (gabarito anterior)
+    por_codigo = lambda e: (texto(e["codigo"]), _partes(e["variacao"])) if e["codigo"] else None
+    por_produto = lambda e: (texto(e["produto"]), _partes(e["variacao"]))
     chaves = [
+        lambda l: (texto(l.codigo), _partes(l.variacao_exibida)) if l.codigo else None,
         lambda l: (texto(l.codigo), _partes(l.variacao)) if l.codigo else None,
+        lambda l: (texto(l.produto), _partes(l.variacao_exibida)),
         lambda l: (texto(l.produto), _partes(l.variacao)),
         lambda l: texto(l.codigo) if unico(cods_l, l.codigo) else None,
     ]
-    chaves_esp = [
-        lambda e: (texto(e["codigo"]), _partes(e["variacao"])) if e["codigo"] else None,
-        lambda e: (texto(e["produto"]), _partes(e["variacao"])),
-        lambda e: texto(e["codigo"]) if unico(cods_e, e["codigo"]) else None,
-    ]
+    chaves_esp = [por_codigo, por_codigo, por_produto, por_produto,
+                  lambda e: texto(e["codigo"]) if unico(cods_e, e["codigo"]) else None]
     for chave, chave_esp in zip(chaves, chaves_esp):
         for i, linha in enumerate(linhas):
             k = chave(linha)
@@ -155,16 +165,17 @@ def comparar_casos(linhas: list[Linha], esperadas: list[dict], hoje: date | None
     for i, linha in enumerate(linhas):  # mesmo código, uma variação contém a outra ("Couro" e "Única / Couro")
         if i in casadas or not linha.codigo:
             continue
-        p = _partes(linha.variacao)
         cand = [j for j, e in enumerate(esperadas) if j not in usadas and e["codigo"]
-                and texto(e["codigo"]) == texto(linha.codigo) and (p <= _partes(e["variacao"]) or _partes(e["variacao"]) <= p)]
+                and texto(e["codigo"]) == texto(linha.codigo)
+                and any(p <= _partes(e["variacao"]) or _partes(e["variacao"]) <= p
+                        for p in {_partes(linha.variacao), _partes(linha.variacao_exibida)})]
         if len(cand) == 1:
             casadas[i] = esperadas[cand[0]]
             usadas.add(cand[0])
     for i, linha in enumerate(linhas):
         if i in casadas:
             continue
-        palavras = _palavras(linha.produto, linha.variacao)
+        palavras = _palavras(linha.produto, linha.variacao_exibida)
         pontos = [(_jaccard(palavras, _palavras(e["produto"], e["variacao"], e["medidas"])), j)
                   for j, e in enumerate(esperadas) if j not in usadas
                   and not (linha.codigo and e["codigo"] and texto(linha.codigo) != texto(e["codigo"]))]
@@ -194,6 +205,18 @@ def comparar_casos(linhas: list[Linha], esperadas: list[dict], hoje: date | None
         if e.get("situacao") in SITUACOES_DE_DATA:
             c["datas_esperadas"] += 1
             c["datas_certas"] += _data_certa(e, da_esperada.get(id(e)), depois, hoje or date.today())
+    for e in esperadas:  # só no gabarito com as colunas novas; linha que não casou conta como errada
+        linha = da_esperada.get(id(e))
+        if "largura" in e:
+            esperado = tuple(e[k] for k in _DIMENSOES)
+            obtido = tuple(getattr(linha, k) for k in _DIMENSOES) if linha else (None,) * 3
+            if any(esperado) or any(obtido):
+                c["medidas_esperadas"] += 1
+                c["medidas_certas"] += linha is not None and all(map(_mesma_medida, esperado, obtido))
+        if "grade" in e and (e["grade"] or (linha and linha.grade)):
+            c["material_esperado"] += 1
+            c["material_certo"] += (linha is not None and texto(e["grade"]) == texto(linha.grade)
+                                    and _partes(e["variacao"]) == _partes(linha.variacao_exibida))
     c["faltando"] = sum(1 for j, e in enumerate(esperadas) if j not in usadas and e["preco"] is not None)
     return c
 
@@ -333,6 +356,12 @@ def escrever_relatorio(linhas: list[dict], pasta_saida: Path, modelo: str) -> Pa
     if total["datas_esperadas"]:
         md += ["", f"situações de data certas (promoção, sai de linha, fora de linha): "
                    f"{total['datas_certas']} de {total['datas_esperadas']}"]
+    if total["medidas_esperadas"]:
+        md += ["", f"medidas certas (largura, profundidade e altura): "
+                   f"{total['medidas_certas']} de {total['medidas_esperadas']}"]
+    if total["material_esperado"]:
+        md += ["", f"material certo (variação e grade do fornecedor): "
+                   f"{total['material_certo']} de {total['material_esperado']}"]
     if casos:
         certos = sum(1 for l in linhas if l["status_ok"])
         md += ["", f"casos com status certo: {certos} de {len(linhas)}"]

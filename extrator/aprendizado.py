@@ -88,14 +88,17 @@ def _candidatos(tabela, h, linhas_ia, estrategia, fornecedor, cnpj, formato):
     variacoes = {texto(l.variacao) for l in linhas_ia if l.variacao}
     codigos = {texto(l.codigo) for l in linhas_ia if l.codigo}
     unidades = {texto(l.unidade) for l in linhas_ia if l.unidade}
+    medidas = {texto(l.medidas) for l in linhas_ia if l.medidas}
 
     jp = melhor(produtos)
     if jp is None:
         return
     jc = melhor(codigos, excluir={jp}) if codigos else None
     ju = melhor(unidades, excluir={jp}) if unidades else None
+    jm = melhor(medidas, excluir={jp}) if medidas else None
     comum = dict(fornecedor=fornecedor, cnpj=cnpj, estrategia=estrategia, cabecalho=cabecalho,
-                 col_produto=rotulos[jp], col_codigo=rotulo(jc), col_unidade=rotulo(ju), formato_preco=formato)
+                 col_produto=rotulos[jp], col_codigo=rotulo(jc), col_unidade=rotulo(ju), col_medidas=rotulo(jm),
+                 formato_preco=formato)
 
     jpr = melhor(precos, preco, excluir={jp})
     if jpr is not None:

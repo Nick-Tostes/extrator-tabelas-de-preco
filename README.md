@@ -1,7 +1,7 @@
 # Extrator de tabelas de preço
 
-Lê a tabela de preço que o fornecedor manda em PDF e devolve uma planilha com produto, variação
-e preço. Cada linha sai como **OK** ou **CONFERIR**, com o motivo. Nada entra na base de preços
+Lê a tabela de preço que o fornecedor manda em PDF e devolve uma planilha com produto, variação,
+medidas e preço. Cada linha sai como **OK** ou **CONFERIR**, com o motivo. Nada entra na base de preços
 sem a aprovação de uma pessoa.
 
 A métrica que importa é o **erro silencioso**: preço errado marcado como OK. É o erro que chega
@@ -17,8 +17,10 @@ ao sistema sem ninguém perceber. Preço que o sistema não consegue confirmar v
 As 18 linhas do gabarito com promoção, saída de linha ou fora de linha saem certas: a promoção em
 vigor vira duas linhas (o preço da promoção até o fim e o normal a partir do dia seguinte), o
 item que sai de linha ganha a data na Vigência fim, e o fora de linha sem data vai para conferir.
-Essa medição repetiu as respostas gravadas da IA com a instrução anterior. A instrução atual só
-acrescenta as condições gerais do fornecedor, conferidas numa rodada real no PDF do case.
+Essa medição repetiu as respostas gravadas da IA com a instrução anterior. A instrução atual
+acrescenta as condições gerais do fornecedor, conferidas numa rodada real no PDF do case, e as medidas
+e a legenda das variações (versão 0.4.0), ainda sem rodada com a IA: as regras têm teste automático, e
+a medição vem nos testes novos (`_docs/testes-medidas-e-material.md`).
 
 O PDF de exemplo faz parte do desenvolvimento e serviu para ajustar regras, então **não é prova
 cega**. A prova cega foram 6 rodadas, com 91 envios. A última repetiu arquivos das anteriores,
@@ -75,7 +77,7 @@ flowchart TD
     J --> K{Mesmos itens e preços de outro arquivo?}
     K -- sim --> D
     K -- não --> L[Comparação com a base por fornecedor, código e variação: novo, igual, alterado, conflito, sumiu]
-    L --> M[Planilha: Preços com OK ou CONFERIR, prioridade e vigência início e fim, Condições, Resumo, Legenda; Mudanças se a base já tem preço do fornecedor]
+    L --> M[Planilha: Preços com OK ou CONFERIR, prioridade e vigência início e fim, medidas e material, Condições, Resumo, Legenda; Mudanças se a base já tem preço do fornecedor]
     M --> N{Pessoa confere, corrige preço e moeda e aprova}
     N --> O[(Base de preços: só linhas OK)]
     N --> P[Mapa do layout, aprendido da IA: promovido depois de 3 aprovações em que concordou com ela]
@@ -115,6 +117,9 @@ Os ataques testados ficam em `tests/ataques/`.
 - **A planilha não converte moeda:** cada linha traz a sua, e o Resumo avisa.
 - **As condições gerais não mudam o preço:** imposto, frete, desconto e tecido do cliente ficam na
   aba Condições, para a pessoa. Arquivo lido pelo mapa aprendido, sem IA, não traz condições.
+- **Medidas sem ordem declarada ficam só como texto:** o código não chuta qual número é a largura.
+- **Legenda em página escaneada não troca o código:** não há texto para confirmar o material. A
+  variação fica com o código, e o Resumo avisa.
 - **A IA varia entre execuções:** o código não depende de um campo só dela. O item riscado, por
   exemplo, é pego pelo campo e também pela observação.
 
@@ -130,7 +135,7 @@ _docs/         especificação e planos
 ```
 
 ```bash
-.venv/Scripts/python -m pytest          # 294 testes, sem IA
+.venv/Scripts/python -m pytest          # 324 testes, sem IA
 .venv/Scripts/python -m pytest -m ia    # testes com a API real
 .venv/Scripts/python avaliar.py dados/desenvolvimento --respostas <pasta>   # mede de novo, sem custo
 ```

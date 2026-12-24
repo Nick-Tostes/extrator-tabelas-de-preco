@@ -266,3 +266,55 @@ def test_bimestre_e_trimestre():
 def test_data_completa_no_topo_vale_como_vigencia():
     assert n.encontrar_vigencia("Seating: 902 October 2, 2026\nProduct Number") == date(2026, 10, 2)
     assert n.encontrar_vigencia("Tabela de preços\nválida até 31/03/2027") is None
+
+
+# medidas -------------------------------------------------------------------
+cm = lambda *v: tuple(None if x is None else Decimal(str(x)) for x in v)
+
+
+@pytest.mark.parametrize("bruto, ordem, unidade, esperado", [
+    ("180 × 95 × 80", "L × P × A", "cm", cm(180, 95, 80)),
+    ("180 × 95 × 80", "largura × profundidade × altura", "centímetros", cm(180, 95, 80)),
+    ("180 × 95 × 80 cm", "Medidas em cm (L × P × A)", None, cm(180, 95, 80)),
+    ("1800 × 950 × 800 mm", "L × P × A", None, cm(180, 95, 80)),
+    ("1,80 × 0,95 × 0,80 m", "L × P × A", None, cm(180, 95, 80)),
+    ("72 × 36 × 30 in", "W × D × H", None, cm("182.88", "91.44", "76.2")),
+    ("Ø 45 × 55 cm", None, None, cm(45, 45, 55)),
+    ("Ø 50", None, "cm", cm(50, 50, None)),
+    ("L 180 × P 95 × A 80 cm", None, None, cm(180, 95, 80)),
+    ("Larg. 180 / Prof. 95 / Alt. 80", None, "cm", cm(180, 95, 80)),
+    ("A 80 × L 180 × P 95 cm", "L × P × A", None, cm(180, 95, 80)),  # o rótulo vale mais que a ordem
+])
+def test_medidas_em_cm(bruto, ordem, unidade, esperado):
+    assert n.medidas_em_cm(bruto, ordem, unidade) == esperado
+
+
+@pytest.mark.parametrize("bruto, ordem, unidade", [
+    ("180 × 95 × 80", None, "cm"),  # sem ordem nem rótulo: não chuta
+    ("180 × 95 × 80", "L × P × A", None),  # sem unidade
+    ("180 × 95", "L × P × A", "cm"),  # faltou um número
+    ("180 × 95 × 80", "C × L × E", "cm"),  # ordem que não é de largura, profundidade e altura
+    (None, "L × P × A", "cm"),
+])
+def test_medidas_sem_ordem_ou_unidade_ficam_vazias(bruto, ordem, unidade):
+    assert n.medidas_em_cm(bruto, ordem, unidade) == (None, None, None)
+
+
+def test_medidas_conferidas_no_texto_com_x_ou_vezes():
+    assert n.medidas_no_texto("180 x 95 x 80 cm", "JAT-01 Sofá 2 lugares 180 × 95 × 80 9.870,00")
+    assert not n.medidas_no_texto("180 × 96 × 80", "JAT-01 Sofá 2 lugares 180 × 95 × 80 9.870,00")
+
+
+# legenda -------------------------------------------------------------------
+def test_codigo_da_legenda_na_variacao():
+    grades = [("Grade 1", "Linho misto e algodão"), ("Grade 2", "Bouclé e chenille"), ("Couro", "Couro natural")]
+    assert n.trocar_codigos("2 lugares, Grade 1", grades) == ("2 lugares, Linho misto e algodão", ["Grade 1"])
+    assert n.trocar_codigos("Freijó, tecido grade 2", grades) == ("Freijó, tecido Bouclé e chenille", ["grade 2"])
+    assert n.trocar_codigos("Freijó, couro", grades) == ("Freijó, Couro natural", ["couro"])
+    assert n.trocar_codigos("3 lugares, Grade 10", grades) is None  # não é a Grade 1
+    assert n.trocar_codigos("Assento a 65 cm", [("A", "Algodão")]) is None  # código curto demais
+
+
+def test_dois_codigos_na_mesma_variacao():
+    legendas = [("AC01", "Freijó natural"), ("Grade 2", "Bouclé")]
+    assert n.trocar_codigos("AC01, Grade 2", legendas) == ("Freijó natural, Bouclé", ["AC01", "Grade 2"])

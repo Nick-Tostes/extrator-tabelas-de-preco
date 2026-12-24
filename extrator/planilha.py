@@ -20,8 +20,9 @@ from extrator.conferencia import prioridade
 from extrator.modelos import MOEDAS, Linha, Mudanca, ResultadoArquivo, Revisada
 from extrator.normalizar import converter_preco
 
-COLUNAS_PRECOS = ["Nº", "Fornecedor", "Código do fornecedor", "Produto", "Variação", "Unidade", "Preço", "Moeda",
-                  "Vigência início", "Vigência fim", "Status", "Prioridade", "Motivo", "Observação", "Arquivo", "Página"]
+COLUNAS_PRECOS = ["Nº", "Fornecedor", "Código do fornecedor", "Produto", "Variação", "Grade do fornecedor", "Medidas",
+                  "Largura (cm)", "Profundidade (cm)", "Altura (cm)", "Unidade", "Preço", "Moeda", "Vigência início",
+                  "Vigência fim", "Status", "Prioridade", "Motivo", "Observação", "Arquivo", "Página"]
 COLUNAS_MUDANCAS = ["Classificação", "Fornecedor", "Código do fornecedor", "Produto", "Variação",
                     "Preço anterior", "Preço novo", "Moeda", "Variação (%)", "Vigência anterior", "Vigência nova",
                     "Vigência nova até"]
@@ -52,6 +53,11 @@ LEGENDA = [
     ("Vigência início e fim", "De quando a quando o preço vale. Fim em branco: sem prazo. Promoção com prazo vira duas "
      "linhas: o preço da promoção até o fim e o preço normal a partir do dia seguinte. Item que sai de linha tem o "
      "fim na data de saída."),
+    ("Variação e Grade do fornecedor", "Quando o documento explica o código da variação numa legenda (grade de "
+     "tecido, código de acabamento), a Variação mostra o material e a Grade do fornecedor guarda o código, que é "
+     "o que vai no pedido ao fornecedor."),
+    ("Medidas", "Como estão no PDF. Largura, Profundidade e Altura em cm, preenchidas quando o documento diz a "
+     "ordem das medidas. Em item redondo, largura e profundidade são o diâmetro."),
     ("Moeda", "A moeda do documento (BRL, USD, EUR). A planilha não converte: o preço fica como está no PDF. "
      "Em branco quando o documento não diz: preencha antes de aprovar."),
     ("Condições", "Aba com as condições gerais do fornecedor (imposto, frete, pagamento, desconto), uma por linha, "
@@ -101,13 +107,16 @@ def _precos(ws, linhas: list[Linha]) -> None:
     valores = []
     for l in linhas:
         numero[l.arquivo] += 1
-        valores.append([numero[l.arquivo], l.fornecedor, l.codigo, l.produto, l.variacao, l.unidade, l.preco,
-                        l.moeda, l.vigencia, l.vigencia_fim, l.status, prioridade(l), "; ".join(l.motivos) or None,
-                        l.observacao, l.arquivo, l.pagina])
-    _escrever(ws, "Precos", COLUNAS_PRECOS, valores, {7: FORMATO_PRECO, 9: FORMATO_DATA, 10: FORMATO_DATA})
+        valores.append([numero[l.arquivo], l.fornecedor, l.codigo, l.produto, l.variacao_exibida, l.grade, l.medidas,
+                        l.largura, l.profundidade, l.altura, l.unidade, l.preco, l.moeda, l.vigencia, l.vigencia_fim,
+                        l.status, prioridade(l), "; ".join(l.motivos) or None, l.observacao, l.arquivo, l.pagina])
+    indice = lambda nome: COLUNAS_PRECOS.index(nome) + 1
+    _escrever(ws, "Precos", COLUNAS_PRECOS, valores, {indice("Preço"): FORMATO_PRECO,
+                                                      indice("Vigência início"): FORMATO_DATA,
+                                                      indice("Vigência fim"): FORMATO_DATA})
     if linhas:
         faixa = f"A2:{get_column_letter(len(COLUNAS_PRECOS))}{len(linhas) + 1}"
-        coluna = lambda nome: get_column_letter(COLUNAS_PRECOS.index(nome) + 1)
+        coluna = lambda nome: get_column_letter(indice(nome))
         ws.conditional_formatting.add(faixa, FormulaRule(formula=[f'${coluna("Prioridade")}2="alta"'],
                                                          fill=DESTAQUE_ALTA, stopIfTrue=True))
         ws.conditional_formatting.add(faixa, FormulaRule(formula=[f'${coluna("Status")}2="CONFERIR"'], fill=DESTAQUE))
@@ -147,7 +156,7 @@ def ler_revisao(caminho: Path) -> dict[str, dict[int, Revisada]]:
 
 def _mudanca(m: Mudanca) -> list:
     pct = m.variacao_pct
-    return [m.classificacao, m.fornecedor, m.codigo, m.produto, m.variacao, m.preco_anterior, m.preco_novo, m.moeda,
+    return [m.classificacao, m.fornecedor, m.codigo, m.produto, m.variacao_material or m.variacao, m.preco_anterior, m.preco_novo, m.moeda,
             pct.quantize(Decimal("0.01")) if pct is not None else None, m.vigencia_anterior, m.vigencia_nova,
             m.vigencia_fim_nova]
 

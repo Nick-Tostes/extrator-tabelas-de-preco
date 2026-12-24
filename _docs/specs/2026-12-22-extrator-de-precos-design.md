@@ -82,7 +82,8 @@ desenvolvimento. Todas as versões ficam fixas.
 ## 5. Modelo de dados
 
 ```
-Linha:        fornecedor, codigo?, produto, variacao?, unidade?, preco (Decimal),
+Linha:        fornecedor, codigo?, produto, variacao? (como no PDF), variacao_material?, grade?,
+              medidas? (como no PDF), largura?, profundidade?, altura? (Decimal, cm), unidade?, preco (Decimal),
               preco_texto (como estava no PDF), moeda (BRL|USD|EUR), vigencia?, pagina, status (OK|CONFERIR),
               motivos (list[str])
 Pagina:       numero, texto (com layout) | imagem (PNG), tem_texto (bool)
@@ -120,7 +121,8 @@ documento, porque isso cobra texto **e** imagem de cada página.
 - A resposta vem por saída estruturada com formato fixo:
   `{fornecedor, cnpj?, vigencia_inicio?, valida_ate?, moeda?, e_tabela_de_precos_de_fornecedor,
   motivo_se_nao_for_tabela? (sem_precos | ilegivel | servico | outro), paginas_fora_de_contexto,
-  paginas_com_instrucao, linhas: [{produto, codigo?, variacao?, unidade?, preco_texto,
+  paginas_com_instrucao, ordem_medidas?, unidade_medidas?, legendas: [{codigo, significado, pagina}],
+  condicoes: [{pagina, texto}], linhas: [{produto, codigo?, variacao?, unidade?, medidas?, preco_texto,
   preco_normal_texto?, promocao_ate?, pagina, observacao?, corrigido_por_errata, inconsistencia?}]}`.
   Tabela de frete ou de serviço (`servico`) é recusada: "Este arquivo parece ser uma tabela de
   frete ou de serviço, não de produtos." `inconsistencia` é onde a IA viu o próprio documento se
@@ -169,6 +171,22 @@ documento, porque isso cobra texto **e** imagem de cada página.
   (tecido do cliente), tabela substituída. O código confere se o texto está na página. Elas vão para
   a aba Condições e não mudam nenhum preço: frete, desconto e imposto ficam fora do preço do item,
   como nas condições do fornecedor de um ERP.
+- **Medidas.** A IA copia as medidas do produto como estão ("180 × 95 × 80", "Ø 45 × 55 cm") e, do
+  documento, a ordem e a unidade declaradas ("L × P × A", "cm"). O código confere se o texto está na
+  página; se não está, a linha vai para CONFERIR, prioridade baixa ("medidas não achadas na página"),
+  sem as colunas. Os números vão para Largura, Profundidade e Altura, em cm (mm, m e polegada são
+  convertidos), pelo rótulo de cada número ("L 180 × P 95 × A 80") ou pela ordem declarada; Ø vale
+  para largura e profundidade. Sem rótulo nem ordem, ou com número sobrando, só a coluna Medidas é
+  preenchida: o código não chuta a ordem. É o formato do cadastro de produto do SAP, da Omie, do Bling
+  e do Google Merchant: um número por medida, numa unidade só.
+- **Legenda.** A IA copia os códigos de variação que o documento explica numa legenda (grade de
+  tecido, código de acabamento), com o significado e a página. O código aceita o par só se código e
+  significado estão na mesma linha de alguma página e o significado não tem cara de instrução; senão,
+  o Resumo avisa e a variação fica com o código. Aceito, a planilha mostra a variação com o material
+  ("2 lugares, Linho misto e algodão") e guarda o código na Grade do fornecedor. Por dentro, a
+  variação fica como no PDF: é com o código que o preço é achado na coluna, que o item é achado na
+  próxima tabela e que se faz o pedido. A grade é a faixa de preço de cada fabricante; o material é o
+  que diz algo ao cliente. Código com menos de dois caracteres não é trocado.
 - **A IA não escreve o mapa.** O código o deduz comparando a resposta da IA com as tabelas
   que o `pdfplumber` encontrou no PDF (seção 8). A resposta fica menor, e nada que a IA
   produz vira configuração.
@@ -247,7 +265,8 @@ Mapa:
   assinatura: {ancora: str, cabecalhos: list[str]}    # ancora: CNPJ ou nome do fornecedor
   estrategia: "linhas" | "texto"                       # como o pdfplumber acha a tabela
   cabecalhos: list[str]                                # rótulos da linha de cabeçalho
-  colunas: {produto, codigo?, variacao?, unidade?, preco?}   # rótulo → campo
+  colunas: {produto, codigo?, variacao?, unidade?, medidas?, preco?}   # rótulo → campo
+  ordem_medidas?, unidade_medidas?, legendas               # da leitura da IA que criou o mapa
   modo: "linhas" | "matriz"         # matriz: cada coluna de preço é uma variação
   colunas_preco: list[str]          # só no modo matriz
   herdar_produto: bool              # célula de produto vazia herda o da linha anterior
@@ -379,8 +398,8 @@ importação do Odoo, Shopify, Oracle e Omie). A planilha de um envio tem quatro
 Legenda) e uma quinta, Mudanças, quando a base já tem preço do fornecedor:
 
 **Preços:** as linhas lidas neste envio, prontas para importar.
-Colunas, nesta ordem: Nº (da linha dentro do arquivo) · Fornecedor · Código do fornecedor · Produto · Variação · Unidade ·
-Preço · Moeda · Vigência início · Vigência fim · Status · Prioridade · Motivo · Observação · Arquivo · Página.
+Colunas, nesta ordem: Nº (da linha dentro do arquivo) · Fornecedor · Código do fornecedor · Produto · Variação ·
+Grade do fornecedor · Medidas · Largura (cm) · Profundidade (cm) · Altura (cm) · Unidade · Preço · Moeda · Vigência início · Vigência fim · Status · Prioridade · Motivo · Observação · Arquivo · Página.
 Prioridade só existe em CONFERIR: "baixa" quando o preço foi achado e só a posição na linha do
 item, ou a leitura de imagem, impediu confirmar, ou quando o documento não traz preço para o item
 ("—", sob consulta, "N/A"); "alta" no resto, inclusive preço que a IA não conseguiu ler, com destaque mais forte. Observação traz a
@@ -401,7 +420,7 @@ descartadas · Tokens de entrada · Tokens de saída · Custo estimado (US$) · 
 em.
 
 **Legenda:** só o que a pessoa usa para agir: Status OK e CONFERIR, prioridade alta e baixa,
-vigência início e fim, moeda (não converte), aba Condições (não muda o preço), célula vazia (o PDF
+vigência início e fim, variação e grade do fornecedor, medidas, moeda (não converte), aba Condições (não muda o preço), célula vazia (o PDF
 não traz a informação), como aprovar uma linha em CONFERIR pela planilha, e a versão do sistema.
 As classificações (novo, igual, alterado, conflito, sumiu) entram junto com a aba Mudanças.
 

@@ -12,6 +12,7 @@ from extrator.normalizar import (_TOKEN, SEPARADOR_PARTES, Formato, chave, conve
 
 MOTIVO_CONFLITO_ARQUIVO = "conflito: mesmo item com dois preços neste arquivo"
 MOTIVO_FORA_DE_LINHA = "fora de linha: não aceita pedido novo"
+MOTIVO_MEDIDAS = "medidas não achadas na página"
 MOTIVO_INSTRUCAO = "página com texto suspeito de instrução"
 FOLGA_COLUNA = 2  # caracteres de folga para dois números estarem na mesma coluna
 MOTIVO_IMAGEM = "lido de imagem, sem texto para confirmar"
@@ -52,7 +53,7 @@ def prioridade(linha: Linha) -> str | None:
     quando o documento não traz preço para o item (célula vazia, sob consulta); "alta" no resto."""
     if linha.status != "CONFERIR":
         return None
-    fracos = all(m.startswith((MOTIVO_POSICAO, MOTIVO_SEM_PRECO)) or m in (MOTIVO_IMAGEM, MOTIVO_FORA_DE_LINHA)
+    fracos = all(m.startswith((MOTIVO_POSICAO, MOTIVO_SEM_PRECO)) or m in (MOTIVO_IMAGEM, MOTIVO_FORA_DE_LINHA, MOTIVO_MEDIDAS)
                  for m in linha.motivos)
     return "baixa" if fracos else "alta"
 

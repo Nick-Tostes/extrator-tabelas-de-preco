@@ -40,7 +40,13 @@ class Linha(BaseModel):
     cnpj: str | None = None
     codigo: str | None = None
     produto: str
-    variacao: str | None = None
+    variacao: str | None = None  # como está no PDF: é com ela que o preço é conferido e o item é achado na base
+    variacao_material: str | None = None  # a variação com o código da legenda trocado pelo material
+    grade: str | None = None  # o código da legenda, como está na variação ("Grade 1")
+    medidas: str | None = None  # como estão no PDF
+    largura: Decimal | None = None  # em cm
+    profundidade: Decimal | None = None
+    altura: Decimal | None = None
     unidade: str | None = None
     preco: Decimal | None
     preco_texto: str
@@ -52,6 +58,10 @@ class Linha(BaseModel):
     status: Status = "OK"
     motivos: list[str] = Field(default_factory=list)
     observacao: str | None = None
+
+    @property
+    def variacao_exibida(self) -> str | None:
+        return self.variacao_material or self.variacao
 
     def marcar(self, motivo: str) -> None:
         self.status = "CONFERIR"
@@ -65,6 +75,7 @@ class Mudanca(BaseModel):
     codigo: str | None = None
     produto: str
     variacao: str | None = None
+    variacao_material: str | None = None
     preco_anterior: Decimal | None = None
     preco_novo: Decimal | None = None
     moeda: str | None = "BRL"  # nada: o documento não diz a moeda

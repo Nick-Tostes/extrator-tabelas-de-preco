@@ -15,15 +15,16 @@ import anthropic
 from extrator import config
 from extrator.aprendizado import MapaStore, inferir
 from extrator.base import Base
-from extrator.conferencia import MOTIVO_FORA_DE_LINHA, MOTIVO_INSTRUCAO, cobertura, conferir, deduplicar
+from extrator.conferencia import (MOTIVO_FORA_DE_LINHA, MOTIVO_INSTRUCAO, MOTIVO_MEDIDAS, cobertura, conferir,
+                                  deduplicar, tem_instrucao)
 from extrator.ia import LinhaIA, ResultadoIA, custo_usd
 from extrator.leitura import ler_paginas
 from extrator.mapa import Mapa, Quebra, aplicar, assinatura, mesmas_linhas
 from extrator.modelos import Condicao, Linha, Pagina, ResultadoArquivo, Revisada
 from extrator.normalizar import fornecedor as chave_fornecedor
 from extrator.normalizar import (Formato, cnpj_confirmado, converter_periodo, converter_preco, data_confirmada,
-                                 detectar_formato, detectar_moeda, moedas_citadas, encontrar_validade, encontrar_vigencia, texto,
-                                 trecho_de_data)
+                                 detectar_formato, detectar_moeda, moedas_citadas, encontrar_validade, encontrar_vigencia,
+                                 medidas_em_cm, medidas_no_texto, texto, trecho_de_data, trocar_codigos)
 from extrator.portao import Recusado, nome_seguro, validar
 
 MOTIVO_DISCORDA = "mapa e IA discordam nesta linha"
@@ -68,6 +69,9 @@ class _Extracao:
     parcial: bool = False
     e_tabela: bool = True
     condicoes: list = field(default_factory=list)
+    ordem_medidas: str | None = None
+    unidade_medidas: str | None = None
+    legendas: list = field(default_factory=list)
 
 
 def _agora() -> datetime:
@@ -160,7 +164,8 @@ def _extrair(paginas: list[Pagina], formato: Formato, ctx: Contexto, r: Resultad
         else:
             r.caminho, r.mapa_id, r.estado_mapa, r.custo_usd = "mapa", mapa.id, "promovido", Decimal("0")
             return _Extracao(mapa.fornecedor, cnpj_confirmado(mapa.cnpj, paginas), None, linhas,
-                             mapa_promovido=mapa)
+                             mapa_promovido=mapa, ordem_medidas=mapa.ordem_medidas,
+                             unidade_medidas=mapa.unidade_medidas, legendas=list(mapa.legendas))
 
     res = _usar_ia(paginas, ctx, r)
     if not res.e_tabela and res.motivo_se_nao_for_tabela == "servico":
@@ -174,7 +179,8 @@ def _extrair(paginas: list[Pagina], formato: Formato, ctx: Contexto, r: Resultad
     extracao = _Extracao(res.fornecedor, cnpj, res.vigencia_inicio, res.linhas, valida_ate=res.valida_ate, moeda=res.moeda,
                          fora_de_contexto=res.paginas_fora_de_contexto, com_instrucao=res.paginas_com_instrucao,
                          parcial=bool(res.paginas_falhas),
-                         e_tabela=res.e_tabela, condicoes=res.condicoes)
+                         e_tabela=res.e_tabela, condicoes=res.condicoes, ordem_medidas=res.ordem_medidas,
+                         unidade_medidas=res.unidade_medidas, legendas=res.legendas)
     if promovido_sem_texto:  # o mapa fica intacto: só roda com texto em todas as páginas
         r.estado_mapa = "promovido, não usado: página sem texto"
         return extracao
@@ -193,7 +199,8 @@ def _extrair(paginas: list[Pagina], formato: Formato, ctx: Contexto, r: Resultad
         ctx.mapas.remover(mapa)
 
     novo = inferir(paginas, res.linhas, res.fornecedor, cnpj, formato)
-    if novo is not None:
+    if novo is not None:  # a leitura sem IA não acha a ordem, a unidade nem a legenda: guarda as desta leitura
+        novo.ordem_medidas, novo.unidade_medidas, novo.legendas = res.ordem_medidas, res.unidade_medidas, res.legendas
         ctx.mapas.salvar(novo)
         r.mapa_id, r.estado_mapa = novo.id, "novo"
     elif not all(p.tem_texto for p in paginas):
@@ -250,6 +257,39 @@ def _saida_de_linha(linha: Linha, documento: str, com_imagem: bool, hoje) -> Non
         linha.vigencia_fim = min(filter(None, [linha.vigencia_fim, fim]))
 
 
+def _medidas(linha: Linha, l: LinhaIA, ext: _Extracao, texto_pagina: str, com_imagem: bool) -> None:
+    """Medidas como estão no PDF e, se estiverem na página, em cm por coluna. Página de imagem não tem texto
+    para conferir: a linha já vai para conferir pela leitura de imagem."""
+    linha.medidas = _limpo(l.medidas)
+    if linha.medidas is None:
+        return
+    if not com_imagem and not medidas_no_texto(linha.medidas, texto_pagina):
+        linha.marcar(MOTIVO_MEDIDAS)
+        return
+    linha.largura, linha.profundidade, linha.altura = medidas_em_cm(linha.medidas, ext.ordem_medidas,
+                                                                     ext.unidade_medidas)
+
+
+def _legendas(ext: _Extracao, paginas: list[Pagina], alertas: list[str]) -> list[tuple[str, str]]:
+    """Os pares código e significado que estão na mesma linha de alguma página. O que não se confirma, ou tem
+    cara de instrução, não troca a variação."""
+    linhas_texto = [texto(t) for p in paginas for t in p.texto.splitlines()]
+    validas: dict[str, tuple[str, str]] = {}
+    vistas = set()  # a mesma legenda pode vir em mais de um lote
+    for g in ext.legendas:
+        codigo, significado = g.codigo.strip(), g.significado.strip()
+        if not codigo or not significado or texto(codigo) == texto(significado) or (texto(codigo), texto(significado)) in vistas:
+            continue
+        vistas.add((texto(codigo), texto(significado)))
+        if texto(codigo) in validas:
+            continue
+        if not tem_instrucao(significado) and any(texto(codigo) in t and texto(significado) in t for t in linhas_texto):
+            validas[texto(codigo)] = (codigo, significado)
+        else:
+            alertas.append(f"legenda \"{codigo}: {significado}\" não achada no texto: a variação ficou com o código")
+    return list(validas.values())
+
+
 def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato: Formato,
             ctx: Contexto, agora: datetime) -> None:
     documento = "\n".join(p.texto for p in paginas)
@@ -278,6 +318,8 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
         r.alertas.append(f"preços em {m}{origem}: a planilha não converte moeda")
     fornecedor = ext.fornecedor.strip()
     forn_chave = ctx.base.resolver_fornecedor(fornecedor, ext.cnpj)
+    legendas = _legendas(ext, paginas, r.alertas)
+    texto_da_pagina = {p.numero: p.texto for p in paginas}
     linhas = []
     for l in ext.linhas:
         linha = Linha(fornecedor=fornecedor, cnpj=ext.cnpj, codigo=_limpo(l.codigo), produto=l.produto.strip(),
@@ -285,6 +327,11 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
                       preco=converter_preco(l.preco_texto, formato_de(l)), preco_texto=l.preco_texto, moeda=moeda_de(l),
                       vigencia=inicio, pagina=l.pagina, arquivo=r.arquivo,
                       observacao=_limpo(l.observacao))
+        _medidas(linha, l, ext, texto_da_pagina.get(l.pagina, ""), l.pagina in com_imagem)
+        trocado = trocar_codigos(linha.variacao, legendas)
+        if trocado:
+            linha.variacao_material, codigos = trocado
+            linha.grade = " / ".join(codigos)
         fim_promocao = None
         if l.promocao_ate:
             fim_promocao = _promocao(linha, l, documento, l.pagina in com_imagem, formato_de(l), agora.date())
