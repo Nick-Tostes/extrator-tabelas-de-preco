@@ -59,11 +59,12 @@ def prioridade(linha: Linha) -> str | None:
 
 
 def deduplicar(linhas: list[Linha], forn_chave: str) -> tuple[list[Linha], int]:
-    """Mesma chave, mesmas medidas e mesmo preço viram uma linha só: o mesmo item em dois tamanhos não se junta."""
+    """Mesma chave, mesmas medidas, mesmo preço e mesmo início viram uma linha só: o mesmo item em dois
+    tamanhos, ou com o mesmo preço em dois períodos, não se junta."""
     vistas, saida = set(), []
     for linha in linhas:
         k = (chave(forn_chave, linha.codigo, linha.produto, linha.variacao), _grafia_de_medida(linha.medidas),
-             linha.preco)
+             linha.preco, linha.vigencia)
         if k not in vistas:
             vistas.add(k)
             saida.append(linha)

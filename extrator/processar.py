@@ -5,9 +5,9 @@ portão → já processado? → leitura → mapa promovido ou IA → conferênci
 
 import hashlib
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import anthropic
@@ -22,7 +22,7 @@ from extrator.leitura import ler_paginas
 from extrator.mapa import Mapa, Quebra, aplicar, assinatura, mesmas_linhas
 from extrator.modelos import Condicao, Linha, Pagina, ResultadoArquivo, Revisada
 from extrator.normalizar import fornecedor as chave_fornecedor
-from extrator.normalizar import (Formato, _grafia_de_medida, cnpj_confirmado, converter_periodo, converter_preco, data_confirmada,
+from extrator.normalizar import (Formato, _grafia_de_medida, chave, cnpj_confirmado, converter_periodo, converter_preco, data_confirmada,
                                  detectar_formato, detectar_moeda, moedas_citadas, encontrar_validade, encontrar_vigencia,
                                  medidas_em_cm, medidas_no_texto, texto, trecho_de_data, trocar_codigos,
                                  unidade_e_ordem_no_texto, unidade_no_texto)
@@ -34,6 +34,8 @@ MOTIVO_FORA_DE_CONTEXTO = "página marcada como fora de contexto"
 MOTIVO_NAO_E_TABELA = "o documento pode não ser uma tabela de preços de fornecedor"
 MOTIVO_SEM_MOEDA = "moeda não identificada no documento"
 MOTIVO_RISCADO = "item ou preço riscado no documento"
+MOTIVO_DATA_NA_VARIACAO = "a variação traz uma data: confira se é o período do preço"
+MOTIVO_DATA_NA_OBSERVACAO = "a observação traz uma data que não entrou na vigência: confira"
 _RISCADO = re.compile(r"\briscad[oa]s?\b")
 # na observação, sem acento: "sai de linha em 31/03/2027"; sem data, ou "fora de linha", não aceita pedido novo
 _SAI_DE_LINHA = re.compile(r"\b(sai|saem|saira|sairao|saindo) de linha\b|\bdescontinuad")
@@ -243,6 +245,64 @@ def _promocao(linha: Linha, l: LinhaIA, documento: str, com_imagem: bool, format
     return None
 
 
+def _data_da_linha(bruto: str, documento: str, inicio, com_imagem: bool, fim: bool = False):
+    """Data de um preço, se estiver escrita no documento. "1/4", sem ano, vale com o ano da tabela (ou o
+    seguinte, se cair antes do início dela)."""
+    data = data_confirmada(bruto, documento, fim)
+    sem_ano = re.fullmatch(r"(\d{1,2})/(\d{1,2})", bruto.strip())
+    if data is None and sem_ano and inicio is not None:
+        dia, mes = map(int, sem_ano.groups())
+        escritas = {tuple(map(int, m)) for m in re.findall(r"(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d]|/\d)", documento)}
+        if (dia, mes) in escritas:
+            try:
+                data = date(inicio.year, mes, dia)
+            except ValueError:
+                return None
+            if data < inicio:
+                data = data.replace(year=inicio.year + 1)
+    if data is None and com_imagem:
+        data = converter_periodo(bruto, fim)
+    return data
+
+
+def _periodo(linha: Linha, l: LinhaIA, documento: str, inicio, com_imagem: bool) -> bool:
+    """Preço com data própria (coluna "a partir de 1/4", reajuste anunciado, promoção que começa depois): a
+    linha vale a partir dela e até ela, se a data estiver no documento. Devolve se a linha tem data própria."""
+    notas = []
+    if _limpo(l.vale_de):
+        d = _data_da_linha(l.vale_de, documento, inicio, com_imagem)
+        if d is None:
+            linha.marcar(f"início do preço '{l.vale_de.strip()}' não confirmado no documento")
+        else:
+            linha.vigencia = d
+            notas.append(f"vale a partir de {d:%d/%m/%Y}")
+    if _limpo(l.vale_ate):
+        d = _data_da_linha(l.vale_ate, documento, inicio, com_imagem, fim=True)
+        if d is None:
+            linha.marcar(f"fim do preço '{l.vale_ate.strip()}' não confirmado no documento")
+        else:
+            linha.vigencia_fim = min(filter(None, [linha.vigencia_fim, d]))
+            notas.append(f"vale até {d:%d/%m/%Y}")
+    linha.observacao = "; ".join(filter(None, [linha.observacao, *notas])) or None
+    return bool(_limpo(l.vale_de) or _limpo(l.vale_ate))
+
+
+def _encadear(linhas: list[Linha], forn_chave: str, com_data: set[int], fim_tabela) -> None:
+    """Preços do mesmo item com inícios diferentes: cada um vale até a véspera do seguinte. O último preço
+    com data própria vale até o fim da tabela, quando ela tem fim."""
+    por_item = defaultdict(list)
+    for l in linhas:
+        por_item[chave(forn_chave, l.codigo, l.produto, l.variacao)].append(l)
+    for grupo in por_item.values():
+        inicios = sorted({l.vigencia for l in grupo if l.vigencia})
+        for l in grupo:
+            seguinte = next((d for d in inicios if l.vigencia and d > l.vigencia), None)
+            if l.vigencia_fim is None and seguinte is not None:
+                l.vigencia_fim = seguinte - timedelta(days=1)
+            elif l.vigencia_fim is None and id(l) in com_data and fim_tabela is not None:
+                l.vigencia_fim = fim_tabela
+
+
 def _saida_de_linha(linha: Linha, documento: str, com_imagem: bool, hoje) -> None:
     """"Sai de linha em <data>": a linha vale até a data, se ela está no documento. Sem data, ou "fora de
     linha", o item não aceita pedido novo: a pessoa confere."""
@@ -277,6 +337,20 @@ def _medidas(linha: Linha, l: LinhaIA, ext: _Extracao, confirmadas: tuple[str | 
     else:
         ordem, unidade = confirmadas
     linha.largura, linha.profundidade, linha.altura = medidas_em_cm(linha.medidas, ordem, unidade)
+
+
+def _tamanho_na_variacao(linhas: list[Linha], forn_chave: str) -> None:
+    """Linhas do mesmo item que só as medidas diferenciam (puxador de 128 e de 160 mm, a mesma mesa em dois
+    tamanhos): as medidas entram na variação. Sem isso, viram conflito e se juntam num item só na base."""
+    chaves = [chave(forn_chave, l.codigo, l.produto, l.variacao) for l in linhas]
+    medidas = defaultdict(set)
+    for k, l in zip(chaves, linhas):
+        medidas[k].add(_grafia_de_medida(l.medidas))
+    for k, l in zip(chaves, linhas):
+        if l.medidas and len(medidas[k]) > 1:
+            l.variacao = ", ".join(filter(None, [l.variacao, l.medidas]))
+            if l.variacao_material:
+                l.variacao_material = f"{l.variacao_material}, {l.medidas}"
 
 
 def _legendas(ext: _Extracao, paginas: list[Pagina], alertas: list[str]) -> list[tuple[str, str]]:
@@ -334,7 +408,7 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
     legendas = _legendas(ext, paginas, r.alertas)
     texto_da_pagina = {p.numero: p.texto for p in paginas}
     medidas_confirmadas = unidade_e_ordem_no_texto(ext.ordem_medidas, ext.unidade_medidas, documento)
-    linhas = []
+    linhas, com_data = [], set()
     for l in ext.linhas:
         linha = Linha(fornecedor=fornecedor, cnpj=ext.cnpj, codigo=_limpo(l.codigo), produto=l.produto.strip(),
                       variacao=_limpo(l.variacao), unidade=_limpo(l.unidade),
@@ -347,6 +421,7 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
         if trocado:
             linha.variacao_material, codigos = trocado
             linha.grade = " / ".join(codigos)
+        data_propria = _periodo(linha, l, documento, inicio, l.pagina in com_imagem)
         fim_promocao = None
         if l.promocao_ate:
             fim_promocao = _promocao(linha, l, documento, l.pagina in com_imagem, formato_de(l), agora.date())
@@ -365,13 +440,28 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
             linha.marcar(MOTIVO_RISCADO)
         if not ext.e_tabela:
             linha.marcar(MOTIVO_NAO_E_TABELA)
+        # data que ficou só no texto: quem revisa precisa ver que ela não entrou na vigência
+        if trecho_de_data(linha.variacao):
+            linha.marcar(MOTIVO_DATA_NA_VARIACAO)
+        if (trecho_de_data(l.observacao) and not (data_propria or l.promocao_ate)
+                and linha.vigencia_fim is None):
+            linha.marcar(MOTIVO_DATA_NA_OBSERVACAO)
         linhas.append(linha)
+        if data_propria:
+            com_data.add(id(linha))
+        if fim_promocao and l.preco_normal_texto and inicio and linha.vigencia and linha.vigencia > inicio:
+            linhas.append(linha.model_copy(deep=True, update=dict(  # promoção que começa depois do início
+                preco=converter_preco(l.preco_normal_texto, formato_de(l)), preco_texto=l.preco_normal_texto,
+                vigencia=inicio, vigencia_fim=linha.vigencia - timedelta(days=1),
+                observacao=f"preço antes da promoção de {linha.vigencia:%d/%m/%Y}")))
         if fim_promocao and l.preco_normal_texto:  # uma linha por preço, cada uma com a sua vigência
             linhas.append(linha.model_copy(deep=True, update=dict(
                 preco=converter_preco(l.preco_normal_texto, formato_de(l)), preco_texto=l.preco_normal_texto,
                 vigencia=fim_promocao + timedelta(days=1), vigencia_fim=None,
                 observacao=f"preço depois da promoção até {fim_promocao:%d/%m/%Y}")))
+    _tamanho_na_variacao(linhas, forn_chave)
     linhas, r.descartadas = deduplicar(linhas, forn_chave)
+    _encadear(linhas, forn_chave, com_data, fim)
     conferir(linhas, paginas, formato, forn_chave, formatos, moeda=moeda_doc)
     if fim is not None and fim < agora.date():
         vencida = f"tabela vencida em {fim:%d/%m/%Y}"

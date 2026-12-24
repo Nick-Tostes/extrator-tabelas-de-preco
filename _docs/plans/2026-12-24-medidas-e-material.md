@@ -57,3 +57,14 @@ Uma revisão independente do código achou 12 pontos; todos corrigidos, com test
 - A base não apaga medida nem material quando a edição nova não os traz.
 - Medição: medidas entram na semelhança; gabarito com só parte das colunas de medida não quebra.
 - 358 testes passam. Desenvolvimento repetido com a instrução anterior: igual à 0.4.0.
+
+## Depois da prova (0.5.0, 24/12/2026)
+Feito depois de rodar o lote final e ver o gabarito; a nota da rodada única (0.4.1) fica como saiu.
+- Preço com data própria: a IA devolve vale_de e vale_ate; o código confirma no texto (aceita "1/4"
+  com o ano da tabela), encadeia os períodos do mesmo item, põe o preço normal antes da promoção que
+  começa depois e manda para conferir, em prioridade alta, a variação ou a observação com data que não
+  virou vigência.
+- Tamanho que só está nas medidas entra na variação quando é o que diferencia linhas do mesmo item.
+- Medidas: fração de polegada, ordem em colunas sem "×" e cabeçalho de ordem quebrado em duas linhas.
+- 366 testes. Desenvolvimento com a instrução anterior: igual. Lote final com a API: 20 de 22 arquivos,
+  160 de 160 preços, 69 de 69 medidas, 0 erro gravado como OK.

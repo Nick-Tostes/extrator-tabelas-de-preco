@@ -166,6 +166,10 @@ _UNIDADES_MEDIDA = [("mm", r"mm|milimetros?|millimet(?:er|re)s?"), ("cm", r"cm|c
 _FATOR_CM = {"mm": Decimal("0.1"), "cm": Decimal(1), "in": Decimal("2.54"), "m": Decimal(100)}
 _NUMERO_MEDIDA = re.compile(r"([a-zø]+\.?)?\s*[:=]?\s*(\d+(?:[.,]\d+)*)")
 _ORDEM = re.compile(r"([a-zø]+)\.?\s*[x×*/]\s*([a-zø]+)\.?(?:\s*[x×*/]\s*([a-zø]+)\.?)?")
+# cabeçalho em colunas, sem ×: "Larg. Prof. Alt."; procura em toda posição (lookahead), porque o rótulo
+# vem no meio de outros ("Peça Larg. Prof. Alt. R$")
+_ORDEM_COLUNAS = re.compile(r"(?<![a-zø])(?=([a-zø]+)\.?\s+([a-zø]+)\.?\s+([a-zø]+)\.?(?![a-zø]))")
+_FRACAO = re.compile(r"(?<![\d.,/])(\d+) (\d+)/(\d+)(?![\d/])")  # 29 1/2 (polegada)
 
 
 def _eixos(rotulos: list[str | None]) -> list[str | None]:
@@ -186,11 +190,17 @@ def _ordem(ordem: str | None) -> list[str] | None:
     """A ordem declarada ("L × P × A", "Medidas (cm) L × P × A", "largura/profundidade/altura") como nomes."""
     s = _texto_medida(ordem)
     for trecho in [*re.findall(r"\(([^)]*)\)", s), s]:
-        m = re.fullmatch(r"([a-z])[x×*/]([a-z])(?:[x×*/]([a-z]))?", re.sub(r"\s+", "", trecho)) or _ORDEM.search(trecho)
-        eixos = _eixos([g for g in m.groups() if g]) if m else []
-        if eixos and all(eixos) and len(set(eixos)) == len(eixos):
-            return eixos
+        compacta = re.fullmatch(r"([a-z])[x×*/]([a-z])(?:[x×*/]([a-z]))?", re.sub(r"\s+", "", trecho))
+        for eixos in ([_eixos([g for g in compacta.groups() if g])] if compacta else []) + _declaradas(trecho):
+            if eixos and all(eixos) and len(set(eixos)) == len(eixos):
+                return eixos
     return None
+
+
+def _declaradas(s: str) -> list[list[str | None]]:
+    """As ordens de medidas escritas no texto, com ou sem ×."""
+    achadas = [*_ORDEM.finditer(s), *_ORDEM_COLUNAS.finditer(s)]
+    return [_eixos([g for g in m.groups() if g]) for m in achadas]
 
 
 def _numero_medida(bruto: str, unidade: str) -> Decimal | None:
@@ -219,7 +229,8 @@ def medidas_em_cm(bruto: str | None, ordem: str | None = None,
     Ø vale para largura e profundidade. Sem unidade, sem ordem nem rótulo, com número sobrando ou que não dá
     para ler: nada, nunca um chute."""
     vazio = (None, None, None)
-    s = _texto_medida(bruto)
+    s = _FRACAO.sub(lambda m: str(int(m[1]) + Decimal(m[2]) / Decimal(m[3])) if int(m[3]) else m[0],
+                    _texto_medida(bruto))
     un = _unidade_medida(s) or _unidade_medida(_texto_medida(unidade))
     achados = list(_NUMERO_MEDIDA.finditer(s))
     if not achados or un is None:
@@ -247,8 +258,12 @@ def unidade_e_ordem_no_texto(ordem: str | None, unidade: str | None, documento: 
     """A ordem e a unidade que a IA indicou, só se o documento declarar as mesmas (a ordem pode estar escrita
     de outro jeito: "largura × profundidade × altura" e "L × P × A"); senão, None."""
     doc = _texto_medida(documento)
-    declaradas = [_eixos([g for g in m.groups() if g]) for m in _ORDEM.finditer(doc)]
-    ordem = ordem if ordem and _ordem(ordem) and _ordem(ordem) in declaradas else None
+    eixos, declaradas = _ordem(ordem) if ordem else None, _declaradas(doc)
+    # cabeçalho quebrado em duas linhas ("(A × L" e, embaixo, "× P)"): vale o começo da ordem declarado e o
+    # último rótulo depois de um ×
+    quebrada = (eixos and len(eixos) == 3 and eixos[:2] in declaradas
+                and re.search(rf"[x×*/]\s*{_EIXOS[eixos[2]].pattern}(?![a-zø])", doc))
+    ordem = ordem if eixos and (eixos in declaradas or quebrada) else None
     un = _unidade_medida(_texto_medida(unidade)) if unidade else None
     return ordem, (unidade if un and _tem_unidade(un, doc) else None)
 

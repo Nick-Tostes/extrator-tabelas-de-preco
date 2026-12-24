@@ -394,3 +394,19 @@ def test_codigo_que_e_palavra_comum_nao_troca_no_meio_e_troca_todas_as_vezes():
     legenda = [("Couro", "Couro bovino legítimo"), ("Grade 1", "Linho")]
     assert n.trocar_codigos("Couro sintético", legenda) is None
     assert n.trocar_codigos("Grade 1 / Grade 1", legenda) == ("Linho / Linho", ["Grade 1"])
+
+
+def test_medidas_em_polegada_com_fracao():
+    assert n.medidas_em_cm("29 1/2 × 32 × 31", "W × D × H", "in") == cm("74.93", "81.28", "78.74")
+    assert n.medidas_em_cm("54 × 18 × 17 1/4", "W × D × H", "in")[2] == Decimal("43.82")
+
+
+def test_ordem_em_colunas_sem_x_e_cabecalho_quebrado():
+    colunas = "Peça                     Larg.     Prof.     Alt.                 R$\nMedidas em cm."
+    assert n.unidade_e_ordem_no_texto("Larg. Prof. Alt.", "cm", colunas) == ("Larg. Prof. Alt.", "cm")
+    assert n.medidas_em_cm("170 × 85 × 75", "Larg. Prof. Alt.", "cm") == cm(170, 85, 75)
+    quebrado = "Medidas em cm (A × L          Preço\nCódigo Produto   Detalhe   Acab.\n× P)    (R$)"
+    assert n.unidade_e_ordem_no_texto("A × L × P", "cm", quebrado) == ("A × L × P", "cm")
+    assert n.medidas_em_cm("76 × 180 × 90", "A × L × P", "cm") == cm(180, 90, 76)
+    # só "L × P" declarado não vale para três números
+    assert n.unidade_e_ordem_no_texto("L × P × A", "cm", "Medidas em cm (L × P) da peça") == (None, "cm")

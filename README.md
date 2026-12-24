@@ -18,9 +18,8 @@ As 18 linhas do gabarito com promoção, saída de linha ou fora de linha saem c
 vigor vira duas linhas (o preço da promoção até o fim e o normal a partir do dia seguinte), o
 item que sai de linha ganha a data na Vigência fim, e o fora de linha sem data vai para conferir.
 Essa medição repetiu as respostas gravadas da IA com a instrução anterior. A instrução atual
-acrescenta as condições gerais do fornecedor, conferidas numa rodada real no PDF do case, e as medidas
-e a legenda das variações (versão 0.4.1), ainda sem rodada com a IA: as regras têm teste automático, e
-a medição vem nos testes novos (`_docs/testes-medidas-e-material.md`).
+acrescenta as condições gerais do fornecedor, as medidas, a legenda das variações e os preços com data
+própria, medidos no lote final abaixo.
 
 O PDF de exemplo faz parte do desenvolvimento e serviu para ajustar regras, então **não é prova
 cega**. A prova cega foram 6 rodadas, com 91 envios. A última repetiu arquivos das anteriores,
@@ -103,6 +102,28 @@ O PDF é tratado como dado hostil. Nenhuma proteção depende de a IA obedecer.
 
 Os ataques testados ficam em `tests/ataques/`.
 
+### Lote final, medido com o gabarito do avaliador
+
+22 PDFs (28 páginas), em dois lotes, cada um com segundas edições enviadas depois. A nota que vale é
+a da rodada única, na versão 0.4.1. A 0.5.0 corrigiu o que essa rodada mostrou, já vendo o
+gabarito, e por isso aparece separada:
+
+| | 0.4.1, rodada única | 0.5.0, depois da prova |
+|---|---|---|
+| Arquivos que passaram | 12 de 22 (15 com as linhas para conferir aprovadas) | 20 de 22 |
+| Preços certos | 158 de 160 | 160 de 160 |
+| Preço errado gravado como OK | 0 | 0 |
+| Medidas certas | 50 de 69, nenhuma errada | 69 de 69 |
+| Material no lugar do código | 38 de 38 | 38 de 38 |
+| Custo da rodada | US$ 0,49 | US$ 0,51 |
+
+A 0.4.1 errou em três pontos: preço com data própria (coluna "a partir de 1/4", reajuste anunciado
+em nota, promoção que começa depois do início da tabela), tamanho que só aparecia nas medidas (virava
+conflito) e medidas em polegada com fração, em colunas sem "×" ou com o cabeçalho quebrado. Na rodada
+única, só as linhas OK entraram na base; as segundas edições contaram como novos os itens que tinham
+ficado para conferir. Com as linhas para conferir aprovadas, como faria quem revisa, as contagens de
+mudança saem certas.
+
 ## Limites conhecidos
 
 - **O mapa aprendido quase não fechou nos layouts reais:** isso aconteceu 1 vez em 68 arquivos da
@@ -118,6 +139,8 @@ Os ataques testados ficam em `tests/ataques/`.
 - **As condições gerais não mudam o preço:** imposto, frete, desconto e tecido do cliente ficam na
   aba Condições, para a pessoa. Arquivo lido pelo mapa aprendido, sem IA, não traz condições.
 - **Medidas sem ordem declarada ficam só como texto:** o código não chuta qual número é a largura.
+- **Medida como variação vai para conferir quando a linha do PDF não tem o "×":** "170 × 85 × 75" não
+  se acha em colunas "170 85 75", e a linha fica em prioridade baixa.
 - **Legenda em página escaneada não troca o código:** não há texto para confirmar o material. A
   variação fica com o código, e o Resumo avisa.
 - **A IA varia entre execuções:** o código não depende de um campo só dela. O item riscado, por
@@ -135,7 +158,7 @@ _docs/         especificação e planos
 ```
 
 ```bash
-.venv/Scripts/python -m pytest          # 358 testes, sem IA
+.venv/Scripts/python -m pytest          # 366 testes, sem IA
 .venv/Scripts/python -m pytest -m ia    # testes com a API real
 .venv/Scripts/python avaliar.py dados/desenvolvimento --respostas <pasta>   # mede de novo, sem custo
 ```

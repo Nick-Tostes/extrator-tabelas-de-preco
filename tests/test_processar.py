@@ -740,3 +740,68 @@ def test_unidade_das_medidas_que_o_documento_nao_tem_vai_para_conferir(ctx):
     from extrator.conferencia import MOTIVO_MEDIDAS
     r = _sofas(ctx, medidas=("180 × 95 × 80", "180 × 95 × 80", "220 × 95 × 80 mm"))
     assert MOTIVO_MEDIDAS in r.linhas[2].motivos and r.linhas[2].largura is None
+
+
+def test_tamanho_que_so_aparece_nas_medidas_entra_na_variacao_e_nao_vira_conflito(ctx):
+    itens = [("BL-20", "Puxador Calha", "128 mm", "peça", Decimal("18.75")),
+             ("BL-20", "Puxador Calha", "160 mm", "peça", Decimal("22.40")),
+             ("BL-31", "Dobradiça Fresta", "35 mm", "peça", Decimal("6.98"))]
+    ctx.ia.linhas = [l.model_copy(update={"variacao": None, "medidas": m})
+                     for l, (_, _, m, _, _) in zip(linhas_ia(itens), itens)]
+    r = processar_arquivo("ferragens.pdf", pdf_linhas(itens), ctx, AGORA)
+    assert [l.variacao for l in r.linhas] == ["128 mm", "160 mm", None]
+    assert all(l.status == "OK" for l in r.linhas), [l.motivos for l in r.linhas]
+    assert Counter(m.classificacao for m in r.mudancas) == Counter({"novo": 3})
+
+
+def _com_datas(ctx, linhas, extra, vigencia="01/12/2026"):
+    estilo = getSampleStyleSheet()["Normal"]
+    itens = [("AS-01", "Sofá Orvalho", None, "un", Decimal("7480.00"))]
+    ctx.ia.linhas = linhas
+    return processar_arquivo("datas.pdf", pdf_linhas(itens, vigencia=vigencia,
+                                                     extra=[Paragraph(t, estilo) for t in extra]), ctx, AGORA)
+
+
+def _sofa(preco, **campos):
+    return LinhaIA(codigo="AS-01", produto="Sofá Orvalho", unidade="un", preco_texto=f"R$ {br(Decimal(preco))}",
+                   pagina=1, **campos)
+
+
+def test_duas_colunas_de_periodo_viram_duas_vigencias_sem_ano_escrito(ctx):
+    r = _com_datas(ctx, [_sofa("7480.00", vale_ate="31/3"), _sofa("7930.00", vale_de="1/4")],
+                   ["Pedidos até 31/3: coluna 1. Pedidos a partir de 1/4: R$ 7.930,00."])
+    assert [(l.preco, l.vigencia, l.vigencia_fim) for l in r.linhas] == [
+        (Decimal("7480.00"), date(2026, 12, 1), date(2027, 3, 31)), (Decimal("7930.00"), date(2027, 4, 1), None)]
+    assert r.linhas[0].variacao is None and "vale a partir de 01/04/2027" in r.linhas[1].observacao
+
+
+def test_reajuste_anunciado_vira_linha_e_o_preco_atual_acaba_na_vespera(ctx):
+    r = _com_datas(ctx, [_sofa("7480.00"), _sofa("7930.00", vale_de="1/4/2027")],
+                   ["A partir de 1/4/2027 passa a R$ 7.930,00."])
+    assert [(l.vigencia, l.vigencia_fim) for l in r.linhas] == [
+        (date(2026, 12, 1), date(2027, 3, 31)), (date(2027, 4, 1), None)]
+
+
+def test_promocao_que_comeca_depois_tem_o_preco_normal_antes_e_depois(ctx):
+    r = _com_datas(ctx, [_sofa("6980.00", preco_normal_texto="7.480,00", vale_de="15/1/2027",
+                               promocao_ate="31/1/2027", observacao="De 7.480,00")],
+                   ["Preço promocional de R$ 6.980,00 de 15/1/2027 a 31/1/2027."])
+    assert sorted((l.vigencia, l.vigencia_fim, l.preco) for l in r.linhas) == [
+        (date(2026, 12, 1), date(2027, 1, 14), Decimal("7480.00")),
+        (date(2027, 1, 15), date(2027, 1, 31), Decimal("6980.00")),
+        (date(2027, 2, 1), None, Decimal("7480.00"))]
+
+
+def test_data_de_preco_fora_do_documento_vai_para_conferir_com_a_data_no_motivo(ctx):
+    r = _com_datas(ctx, [_sofa("7480.00", vale_de="1/5/2027")], ["Tabela de dezembro."])
+    assert any("1/5/2027" in m for m in r.linhas[0].motivos) and r.linhas[0].vigencia == date(2026, 12, 1)
+
+
+def test_data_que_ficou_so_na_variacao_ou_na_observacao_vai_para_conferir(ctx):
+    from extrator.conferencia import prioridade
+    from extrator.processar import MOTIVO_DATA_NA_OBSERVACAO, MOTIVO_DATA_NA_VARIACAO
+    r = _com_datas(ctx, [_sofa("7480.00", variacao="Pedidos até 31/3/2027"),
+                         _sofa("7930.00", observacao="A partir de 1/4/2027 passa a R$ 7.930,00.")],
+                   ["Pedidos até 31/3/2027. A partir de 1/4/2027 passa a R$ 7.930,00."])
+    assert MOTIVO_DATA_NA_VARIACAO in r.linhas[0].motivos and MOTIVO_DATA_NA_OBSERVACAO in r.linhas[1].motivos
+    assert {prioridade(l) for l in r.linhas} == {"alta"}

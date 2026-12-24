@@ -29,7 +29,8 @@ Regras das linhas:
 
 Qual preço usar:
 - Preço sem e com imposto (IPI, ST etc.): use o preço sem imposto, numa linha só.
-- Promoção ("de X por Y"): preco_texto é Y e preco_normal_texto é X. promocao_ate: a data em que a promoção acaba, se o documento trouxer; copie como está escrita. Escreva "De X" em observacao.
+- Promoção ("de X por Y"): preco_texto é Y e preco_normal_texto é X. promocao_ate: a data em que a promoção acaba, se o documento trouxer; copie como está escrita. Escreva "De X" em observacao. Promoção que só começa depois do início da tabela ("de 15/1 a 31/1"): o início vai em vale_de.
+- Preço com data própria: quando o documento dá ao mesmo item preços para períodos diferentes, como duas colunas ("pedidos até 31/3" e "a partir de 1/4") ou uma nota que anuncia o preço novo ("a partir de 1/4 passa a R$ 1.380,00"), gere uma linha por preço. vale_de: a data em que aquele preço começa a valer; vale_ate: o último dia dele, quando o documento disser. Copie as datas como estão escritas. O período não é variação.
 - Errata em outra página que corrige um preço: use o valor corrigido e marque corrigido_por_errata.
 - Preço riscado e reescrito: use o valor reescrito.
 
@@ -67,6 +68,8 @@ class LinhaIA(BaseModel):
     corrigido_por_errata: bool = False
     preco_normal_texto: str | None = None
     promocao_ate: str | None = None
+    vale_de: str | None = None
+    vale_ate: str | None = None
     inconsistencia: str | None = None
     moeda: Literal["BRL", "USD", "EUR"] | None = Field(
         None, description="A moeda deste preço só quando ela difere da moeda do documento, como numa coluna "
