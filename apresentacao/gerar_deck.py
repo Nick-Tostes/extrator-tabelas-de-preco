@@ -265,7 +265,7 @@ s = slide_conteudo(10, "Construir", "Do PDF do case à planilha conferida, ao vi
                    "2) Abrir a planilha: aba Preços, filtrar Status = CONFERIR, mostrar motivo e prioridade "
                    "(errata, Grade 2 fora do padrão, sob consulta, página de imagem).\n"
                    "3) Vigência início e fim: a promoção do Alecrim em duas linhas e o Travertino saindo de linha "
-                   "em 31/03/2027. Abas Mudanças, Condições (IPI, frete, tecido do cliente) e Resumo.\n"
+                   "em 31/03/2027. Abas Condições (IPI, frete, tecido do cliente) e Resumo. Mudanças só aparece quando a base já tem preço do fornecedor.\n"
                    "4) .venv/Scripts/python -m extrator aprovar \"<PDF do case>\" e exportar-base.\n"
                    "Plano B: a planilha já gerada, na pasta de entrega.")
 for i, passo in enumerate(["Rodar o extrator no PDF do case", "Abrir a planilha e filtrar CONFERIR",

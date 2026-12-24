@@ -176,3 +176,19 @@ def test_prioridade_e_moeda_nas_abas(tmp_path):
 def test_ler_revisao_traz_a_moeda_da_pessoa(tmp_path):
     caminho = _revisar(tmp_path, [(2, "Moeda", " eur "), (3, "Status", "OK"), (3, "Preço", 35), (3, "Moeda", "R$")])
     assert ler_revisao(caminho) == {"a.pdf": {1: (Decimal("189.9"), "EUR"), 2: (Decimal("35"), None)}}
+
+
+def test_primeira_tabela_do_fornecedor_sai_sem_a_aba_mudancas(tmp_path):
+    r = _resultado()
+    r.mudancas = [m for m in r.mudancas if m.classificacao == "novo"]  # nada na base para comparar
+    wb = _abrir(tmp_path, [r])
+    assert wb.sheetnames == ["Preços", "Condições", "Resumo", "Legenda"]
+    itens = [v[0] for v in wb["Legenda"].iter_rows(min_row=2, values_only=True)]
+    assert "alterado" not in itens and "Aba Mudanças" not in itens and "Caminho mapa" not in itens
+    assert {"Status CONFERIR", "Prioridade alta", "Vigência início e fim", "Aprovar uma linha", "Versão"} <= set(itens)
+
+
+def test_com_o_que_comparar_a_aba_mudancas_e_a_legenda_dela_aparecem(tmp_path):
+    wb = _abrir(tmp_path, [_resultado()])  # um item igual ao da base
+    itens = [v[0] for v in wb["Legenda"].iter_rows(min_row=2, values_only=True)]
+    assert "Mudanças" in wb.sheetnames and {"Aba Mudanças", "novo", "alterado", "sumiu"} <= set(itens)

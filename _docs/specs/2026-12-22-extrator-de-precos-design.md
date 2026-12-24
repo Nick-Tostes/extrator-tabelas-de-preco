@@ -375,7 +375,8 @@ outro jeito).
 ## 10. Planilha de saída
 
 Uma tabela por informação, uma linha por produto × variação (Broman & Woo, 2018; formatos de
-importação do Odoo, Shopify, Oracle e Omie). A planilha de um envio tem cinco abas:
+importação do Odoo, Shopify, Oracle e Omie). A planilha de um envio tem quatro abas (Preços, Condições, Resumo,
+Legenda) e uma quinta, Mudanças, quando a base já tem preço do fornecedor:
 
 **Preços:** as linhas lidas neste envio, prontas para importar.
 Colunas, nesta ordem: Nº (da linha dentro do arquivo) · Fornecedor · Código do fornecedor · Produto · Variação · Unidade ·
@@ -385,7 +386,8 @@ item, ou a leitura de imagem, impediu confirmar, ou quando o documento não traz
 ("—", sob consulta, "N/A"); "alta" no resto, inclusive preço que a IA não conseguiu ler, com destaque mais forte. Observação traz a
 condição escrita no documento ("De R$ 1.490,00", "sai de linha em 31/12/2026", "valor por m²").
 
-**Mudanças:** o que este envio muda na base. Uma linha por item novo, alterado, em conflito
+**Mudanças:** o que este envio muda na base. Na primeira tabela do fornecedor tudo é novo, não há
+com o que comparar, e a aba não sai: ela só repetiria a Preços. Uma linha por item novo, alterado, em conflito
 ou sumido: Classificação · Fornecedor · Código do fornecedor · Produto · Variação · Preço
 anterior · Preço novo · Moeda · Variação (%) · Vigência anterior · Vigência nova · Vigência nova até. Os itens iguais não
 entram nesta aba; aparecem só como contagem no Resumo.
@@ -398,9 +400,10 @@ Para conferir (prioridade alta) · Caminho · Estado do mapa · Novos · Iguais 
 descartadas · Tokens de entrada · Tokens de saída · Custo estimado (US$) · Alertas · Processado em · Conferência aprovada
 em.
 
-**Legenda:** o que é cada coluna, o que significa cada status e cada caminho, o que quer
-dizer uma célula vazia (o PDF não traz a informação), como aprovar uma linha em CONFERIR pela
-planilha, e a versão do sistema.
+**Legenda:** só o que a pessoa usa para agir: Status OK e CONFERIR, prioridade alta e baixa,
+vigência início e fim, moeda (não converte), aba Condições (não muda o preço), célula vazia (o PDF
+não traz a informação), como aprovar uma linha em CONFERIR pela planilha, e a versão do sistema.
+As classificações (novo, igual, alterado, conflito, sumiu) entram junto com a aba Mudanças.
 
 **Regras de formato:**
 - preço como número com formato monetário, sem arredondar;

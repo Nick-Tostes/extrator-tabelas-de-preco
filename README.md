@@ -75,7 +75,7 @@ flowchart TD
     J --> K{Mesmos itens e preços de outro arquivo?}
     K -- sim --> D
     K -- não --> L[Comparação com a base por fornecedor, código e variação: novo, igual, alterado, conflito, sumiu]
-    L --> M[Planilha: Preços com OK ou CONFERIR, prioridade e vigência início e fim, Mudanças, Condições, Resumo, Legenda]
+    L --> M[Planilha: Preços com OK ou CONFERIR, prioridade e vigência início e fim, Condições, Resumo, Legenda; Mudanças se a base já tem preço do fornecedor]
     M --> N{Pessoa confere, corrige preço e moeda e aprova}
     N --> O[(Base de preços: só linhas OK)]
     N --> P[Mapa do layout, aprendido da IA: promovido depois de 3 aprovações em que concordou com ela]

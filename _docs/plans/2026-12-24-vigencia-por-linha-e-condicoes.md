@@ -58,3 +58,12 @@ Oracle): uma linha por preço, cada uma com a sua vigência; condições numa ab
   a base mostra as duas linhas do Alecrim e o fim do Travertino.
 - README, spec, resumo das ferramentas, deck (slides 9, 11, 12 e notas da demonstração) e a
   pasta de entrega atualizados. Versão 0.3.0.
+
+## Ajuste depois da revisão (24/12/2026)
+- Aba Mudanças só sai quando a base já tem preço do fornecedor (alguma mudança diferente de
+  "novo"). Na primeira tabela ela só repetiria a Preços. A planilha do case sai com Preços,
+  Condições, Resumo e Legenda.
+- Legenda enxuta: só o que a pessoa usa para agir. Saíram as descrições de aba, os caminhos e o
+  custo estimado; as classificações entram junto com a aba Mudanças.
+- 296 testes passam (2 novos). Planilha do case refeita do resultado guardado, sem nova chamada
+  à IA: Preços, Condições e Resumo iguais aos da rodada real.
