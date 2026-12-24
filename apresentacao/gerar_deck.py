@@ -1,0 +1,299 @@
+"""Gera o deck da reunião (20 min) a partir dos números medidos.
+
+Rodar da raiz do projeto, com o Python que tem o python-pptx:
+    python apresentacao/gerar_deck.py
+Saída: apresentacao/Extrator de tabelas de preço.pptx (o PDF sai do PowerPoint).
+"""
+
+from pathlib import Path
+
+from pptx import Presentation
+from pptx.dml.color import RGBColor
+from pptx.enum.shapes import MSO_SHAPE
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+from pptx.util import Inches, Pt
+
+AQUI = Path(__file__).resolve().parent
+SAIDA = AQUI / "Extrator de tabelas de preço.pptx"
+
+TINTA = RGBColor(0x1E, 0x2B, 0x2F)     # texto e fundo da capa
+PAPEL = RGBColor(0xF6, 0xF3, 0xEE)     # fundo dos slides de conteúdo
+CARTAO = RGBColor(0xFF, 0xFF, 0xFF)
+APAGADO = RGBColor(0x5B, 0x67, 0x70)   # texto secundário (5,2:1 no fundo)
+BORDA = RGBColor(0xD9, 0xD3, 0xC7)
+DESTAQUE = RGBColor(0xB5, 0x45, 0x2E)  # a única cor de destaque: o número ou o alerta do slide
+DESTAQUE_ESCURO = RGBColor(0xE8, 0x8A, 0x6E)  # o mesmo destaque, no fundo escuro
+
+TITULO, CORPO = "Georgia", "Calibri"  # números em Calibri: a Georgia tem algarismos de altura variável
+LARGURA, ALTURA = Inches(13.333), Inches(7.5)
+MARGEM = Inches(0.6)
+UTIL = LARGURA - 2 * MARGEM
+TOPO = Inches(1.95)  # onde começa o conteúdo, logo abaixo do título
+VAO = Inches(0.3)    # entre cartões
+TOTAL = 12
+
+prs = Presentation()
+prs.slide_width, prs.slide_height = LARGURA, ALTURA
+VAZIO = prs.slide_layouts[6]
+
+
+def _fundo(slide, cor):
+    slide.background.fill.solid()
+    slide.background.fill.fore_color.rgb = cor
+
+
+def _retangulo(slide, x, y, w, h, cor, borda=None):
+    forma = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, x, y, w, h)
+    forma.fill.solid()
+    forma.fill.fore_color.rgb = cor
+    if borda:
+        forma.line.color.rgb = borda
+        forma.line.width = Pt(0.75)
+    else:
+        forma.line.fill.background()
+    forma.shadow.inherit = False
+    return forma
+
+
+def texto(slide, x, y, w, h, conteudo, tamanho=18, cor=TINTA, fonte=CORPO, negrito=False,
+          alinhar=PP_ALIGN.LEFT, ancora=MSO_ANCHOR.TOP, espaco=6, marcador=False):
+    """Caixa de texto; `conteudo` pode ser lista de parágrafos (str ou (str, cor))."""
+    caixa = slide.shapes.add_textbox(x, y, w, h)
+    quadro = caixa.text_frame
+    quadro.word_wrap = True
+    quadro.margin_left = quadro.margin_right = quadro.margin_top = quadro.margin_bottom = 0
+    quadro.vertical_anchor = ancora
+    for i, item in enumerate(conteudo if isinstance(conteudo, list) else [conteudo]):
+        frase, cor_item = item if isinstance(item, tuple) else (item, cor)
+        par = quadro.paragraphs[0] if i == 0 else quadro.add_paragraph()
+        par.alignment = alinhar
+        par.space_after = Pt(espaco)
+        run = par.add_run()
+        run.text = ("•  " if marcador else "") + frase
+        run.font.size, run.font.name, run.font.bold = Pt(tamanho), fonte, negrito
+        run.font.color.rgb = cor_item
+    return caixa
+
+
+def cartao(slide, x, y, w, h, titulo, corpo, destaque=False, rotulo=None, tamanho_corpo=20, numero=None):
+    """Cartão branco com borda grossa à esquerda (o motivo visual do deck)."""
+    _retangulo(slide, x, y, w, h, CARTAO, BORDA)
+    _retangulo(slide, x, y, Inches(0.09), h, DESTAQUE if destaque else TINTA)
+    cor = DESTAQUE if destaque else TINTA
+    dentro, largura = x + Inches(0.35), w - Inches(0.6)
+    topo = y + Inches(0.28)
+    if numero:
+        texto(slide, dentro, topo, largura, Inches(0.7), numero, 40, cor, CORPO, negrito=True)
+        topo += Inches(0.75)
+    if rotulo:
+        texto(slide, dentro, topo, largura, Inches(0.3), rotulo, 14, cor if destaque else APAGADO, negrito=True)
+        topo += Inches(0.38)
+    texto(slide, dentro, topo, largura, Inches(0.5), titulo, 22, cor, negrito=True)
+    texto(slide, dentro, topo + Inches(0.55), largura, y + h - topo - Inches(0.6), corpo, tamanho_corpo, APAGADO,
+          espaco=8, marcador=isinstance(corpo, list))
+
+
+def numero(slide, x, y, w, valor, legenda, cor=TINTA, tamanho=54):
+    alto = Pt(tamanho * 1.2)
+    texto(slide, x, y, w, alto, valor, tamanho, cor, CORPO, negrito=True)
+    texto(slide, x, y + alto, w, Inches(0.9), legenda, 18, APAGADO)
+
+
+def lista(slide, x, y, w, itens, passo=Inches(0.78), tamanho=20):
+    """Itens de uma linha com marcador quadrado."""
+    for i, item in enumerate(itens):
+        topo = y + i * passo
+        _retangulo(slide, x, topo + Pt(tamanho * 0.42), Inches(0.13), Inches(0.13), TINTA)
+        texto(slide, x + Inches(0.4), topo, w - Inches(0.4), Inches(0.5), item, tamanho)
+
+
+def slide_conteudo(n, secao, titulo, notas):
+    slide = prs.slides.add_slide(VAZIO)
+    _fundo(slide, PAPEL)
+    # ancorado embaixo: título de uma ou duas linhas termina no mesmo ponto, perto do conteúdo
+    texto(slide, MARGEM, Inches(0.45), UTIL, Inches(1.25), titulo, 30, TINTA, TITULO, negrito=True,
+          ancora=MSO_ANCHOR.BOTTOM)
+    texto(slide, MARGEM, ALTURA - Inches(0.5), Inches(6), Inches(0.3), f"{secao}  ·  {n} de {TOTAL}", 12, APAGADO)
+    slide.notes_slide.notes_text_frame.text = notas
+    return slide
+
+
+def slide_escuro(notas):
+    slide = prs.slides.add_slide(VAZIO)
+    _fundo(slide, TINTA)
+    slide.notes_slide.notes_text_frame.text = notas
+    return slide
+
+
+def colunas(n):
+    return (UTIL - (n - 1) * VAO) / n
+
+
+# 1. Capa
+s = slide_escuro(
+    "~30 s. O recado: um sistema que lê a tabela de preço do fornecedor e só deixa entrar na base o que "
+    "uma pessoa aprovou. Nos próximos 20 minutos: problema, discovery, solução, demonstração e resultados medidos.")
+texto(s, MARGEM, Inches(2.4), UTIL, Inches(1.2), "Extrator de tabelas de preço", 48, PAPEL, TITULO, negrito=True)
+texto(s, MARGEM, Inches(3.6), UTIL, Inches(0.8), "Do PDF do fornecedor à planilha conferida", 26, BORDA)
+texto(s, MARGEM, Inches(5.6), UTIL, Inches(0.5), "Nicholas Tostes  ·  dezembro de 2026", 18, BORDA)
+
+# 2. O problema
+s = slide_conteudo(2, "Problema", "Cada tabela tem um formato, e alguém digita tudo",
+                   "1 min. É a leitura do problema a partir do case; os números de verdade saem do discovery "
+                   "(próximos dois slides). Fechar no terceiro cartão: o risco maior não é o tempo, é o preço "
+                   "errado que ninguém vê.")
+w = colunas(3)
+for i, (tit, corpo) in enumerate([
+    ("Chega o PDF", "Cada fornecedor tem o seu layout. Uns vêm escaneados, outros com errata ou promoção."),
+    ("Alguém digita e confere", "Linha por linha, produto, variação e preço, até o preço novo estar no sistema."),
+    ("O erro passa calado", "Um preço trocado não avisa ninguém. Só aparece depois, no pedido ou na margem."),
+]):
+    cartao(s, MARGEM + i * (w + VAO), TOPO, w, Inches(3.4), tit, corpo, destaque=i == 2, numero=f"{i + 1}")
+
+# 3. Discovery: quem ouvir
+s = slide_conteudo(3, "Discovery", "Antes de construir, eu ouviria quem vive o processo",
+                   "2 min. A primeira entrevista é acompanhar uma digitação de verdade, com cronômetro. O último "
+                   "cartão é o mais barato: se o fornecedor já manda planilha, importar a planilha resolve antes "
+                   "de qualquer IA.")
+w, h = colunas(3), Inches(2.25)
+for i, (tit, corpo) in enumerate([
+    ("Quem digita hoje", "Acompanhar uma digitação de verdade, do PDF até o sistema."),
+    ("Quem aprova o preço", "O que confere, o que deixa passar e por quê."),
+    ("Quem compra", "Quantos fornecedores, quantas tabelas por mês e quais dão mais trabalho."),
+    ("Quem usa o preço", "Vendas e orçamento: o que acontece quando o preço está errado."),
+    ("Quem cuida do ERP", "Como o preço entra hoje e o que dá para importar direto."),
+    ("1 ou 2 fornecedores", "“Vocês mandam em planilha?” Se sim, a solução mais barata vem antes da IA."),
+]):
+    linha, coluna = divmod(i, 3)
+    cartao(s, MARGEM + coluna * (w + VAO), TOPO + linha * (h + VAO), w, h, tit, corpo, destaque=i == 5)
+
+# 4. Discovery: o que medir
+s = slide_conteudo(4, "Discovery", "E mediria o ponto de partida antes de começar",
+                   "2 min. Sem esses números não dá para dizer se o sistema economizou alguma coisa. O destaque é "
+                   "o erro que chega ao sistema: é o que o projeto precisa baixar, mais que o tempo.")
+lista(s, MARGEM, TOPO + Inches(0.3), Inches(7.0),
+      ["Tabelas por mês e linhas por tabela", "Tempo de digitação e conferência por tabela",
+       "Quantos layouts diferentes", "Quantas tabelas chegam escaneadas",
+       "Tempo até o preço novo estar no sistema"])
+cartao(s, Inches(7.9), TOPO, LARGURA - MARGEM - Inches(7.9), Inches(3.9), "Erros que chegam ao sistema",
+       "Preço errado que passou pela conferência e entrou no ERP. É o número que o projeto precisa baixar.",
+       destaque=True, rotulo="O MAIS IMPORTANTE")
+
+# 5. A solução
+s = slide_conteudo(5, "Solução", "O sistema lê, confere e só grava o que foi aprovado",
+                   "2 min. Percorrer as duas linhas do fluxo. Primeira: o portão recusa arquivo inválido com o "
+                   "motivo; a IA lê (ou o mapa aprendido, sem custo); o código confere. Segunda: compara com a base "
+                   "(novo, alterado, sumiu), gera a planilha com OK e CONFERIR, e a pessoa aprova.")
+figura = s.shapes.add_picture(str(AQUI / "fluxo-resumo.png"), MARGEM, TOPO, height=Inches(4.3))
+figura.left = int((LARGURA - figura.width) / 2)
+texto(s, MARGEM, TOPO + figura.height + Inches(0.2), UTIL, Inches(0.4),
+      "O fluxo completo, com as recusas e o aprendizado do layout, está no README do repositório.", 16, APAGADO,
+      alinhar=PP_ALIGN.CENTER)
+
+# 6. IA, código e pessoa
+s = slide_conteudo(6, "Solução", "A IA lê, o código confere e a pessoa decide",
+                   "2 min. A IA é boa para ler layout que muda e ruim para garantir número. Por isso ela só lê: "
+                   "devolve o preço como está escrito, e quem converte e confere é o código. A pessoa entra onde "
+                   "o código não consegue confirmar.")
+w = colunas(3)
+for i, (rot, tit, corpo) in enumerate([
+    ("IA", "Lê a tabela", "Devolve produto, variação e preço como estão escritos, sem converter nada."),
+    ("CÓDIGO", "Confere cada preço", "Acha o preço no texto, na linha e na coluna do item, marca OK ou CONFERIR e compara com a base."),
+    ("PESSOA", "Aprova", "Confere o que ficou em CONFERIR, começando pela prioridade alta. Nada entra na base sem ela."),
+]):
+    cartao(s, MARGEM + i * (w + VAO), TOPO, w, Inches(2.9), tit, corpo, destaque=i == 2, rotulo=rot)
+
+# 7. Custo
+s = slide_conteudo(7, "Solução", "Cada tabela custa centavos, mesmo sem o mapa",
+                   "1 min. Ser direto: a ideia do mapa (o layout que se repete passa a rodar sem IA) funciona nos "
+                   "PDFs sintéticos (apresentacao/demo_mapa.py), mas fechou 1 vez em 68 arquivos da prova. O custo "
+                   "por tabela já é baixo; o mapa é melhoria, não premissa.")
+numero(s, MARGEM, TOPO, Inches(5.8), "US$ 0,10", "O PDF do case, com 5 páginas e 104 linhas.")
+numero(s, MARGEM, TOPO + Inches(2.1), Inches(5.8), "US$ 0,01 a 0,02", "Uma tabela curta, de 1 página.")
+cartao(s, Inches(6.9), TOPO, LARGURA - MARGEM - Inches(6.9), Inches(3.6), "1 em 68",
+       "Quando o mapa concorda com a IA em 3 tabelas aprovadas, aquele layout passa a ser lido sem IA, de graça. "
+       "Funciona com PDFs sintéticos, mas ainda não nos arquivos da prova.",
+       destaque=True, rotulo="MAPA APRENDIDO")
+
+# 8. Demonstração
+s = slide_conteudo(8, "Demonstração", "Do PDF do case à planilha conferida, ao vivo",
+                   "4 min. No terminal, na raiz do projeto:\n"
+                   "1) .venv/Scripts/python -m extrator processar \"<PDF do case>\" --saida saida/demo.xlsx\n"
+                   "2) Abrir a planilha: aba Preços, filtrar Status = CONFERIR, mostrar motivo e prioridade "
+                   "(errata, Grade 2 fora do padrão, sob consulta, página de imagem).\n"
+                   "3) Abas Mudanças e Resumo: custo, caminho, alertas.\n"
+                   "4) .venv/Scripts/python -m extrator aprovar \"<PDF do case>\" e exportar-base.\n"
+                   "Plano B: a planilha já gerada, na pasta de entrega.")
+for i, passo in enumerate(["Rodar o extrator no PDF do case", "Abrir a planilha e filtrar CONFERIR",
+                           "Ver o motivo e a prioridade de cada linha", "Aprovar e ver a base atualizada"]):
+    y = TOPO + Inches(0.1) + i * Inches(0.9)
+    texto(s, MARGEM, y, Inches(0.6), Inches(0.7), f"{i + 1}", 36, TINTA, CORPO, negrito=True)
+    texto(s, MARGEM + Inches(0.65), y + Inches(0.1), Inches(6.8), Inches(0.6), passo, 22)
+cartao(s, Inches(8.4), TOPO, LARGURA - MARGEM - Inches(8.4), Inches(3.5), "A planilha já gerada",
+       "Se a demonstração ao vivo falhar, a planilha do PDF do case está na pasta de entrega.", rotulo="PLANO B")
+
+# 9. Resultados
+s = slide_conteudo(9, "Resultados", "Nenhum preço errado saiu como OK, em 569 medidos",
+                   "2 min. Abrir e fechar no zero. O desenvolvimento não é prova cega: as regras foram ajustadas "
+                   "com ele, e o PDF do case faz parte dele. A prova cega foram 6 rodadas; cada uma foi executada "
+                   "uma vez, e os erros calados que ela achou (coluna em dólar lida como real, vírgula decimal lida "
+                   "como milhar) viraram regra geral e teste. A taxa de conferência é alta de propósito: a maior "
+                   "parte é de prioridade baixa.")
+primeira = Inches(2.3)
+w = (UTIL - primeira - 3 * VAO) / 3
+for i, (valor, legenda) in enumerate([
+    ("0", "Erro silencioso: preço errado marcado como OK."),
+    ("568 de 569", "Preços certos. O que faltou estava numa página escaneada."),
+    ("40,9%", "Das linhas para conferir. Só 3,3% em prioridade alta."),
+    ("99 de 99", "No PDF do case, com 12 linhas para conferir."),
+]):
+    x = MARGEM if i == 0 else MARGEM + primeira + VAO + (i - 1) * (w + VAO)
+    numero(s, x, TOPO + Inches(0.1), primeira if i == 0 else w, valor, legenda, DESTAQUE if i == 0 else TINTA, 44)
+texto(s, MARGEM, TOPO + Inches(2.6), UTIL, Inches(1.6), [
+    "Prova cega: 6 rodadas e 91 envios, cada uma executada uma vez, sem ajuste no meio. O que ela achou virou "
+    "regra geral e teste.",
+    ("Preço que o sistema não consegue confirmar vai para a pessoa, nunca direto para a base.", DESTAQUE),
+], 20, TINTA, espaco=14)
+
+# 10. Segurança
+s = slide_conteudo(10, "Segurança", "Instrução escondida no PDF não muda nenhum preço",
+                   "1 min. O PDF é tratado como dado hostil, e nenhuma proteção depende de a IA obedecer. Exemplo "
+                   "testado: texto de 1 ponto escondido na página mandando reduzir os preços. A IA não tem como "
+                   "agir, e um preço que ela mudasse não estaria escrito no PDF.")
+lista(s, MARGEM, TOPO + Inches(0.3), Inches(8.4), [
+    "A IA não tem ferramentas: só devolve dados.",
+    "Preço mudado pela IA não está no PDF, e a conferência pega.",
+    "Texto com cara de instrução gera alerta e vai para conferir.",
+    "A leitura roda isolada, com limite de tamanho e de tempo.",
+    "Nada do PDF vira fórmula na planilha.",
+])
+cartao(s, Inches(9.2), TOPO, LARGURA - MARGEM - Inches(9.2), Inches(3.9), "12 ataques",
+       "Testados a cada mudança, de instrução escondida a PDF que trava a leitura.", destaque=True, rotulo="TESTES")
+
+# 11. Limites e próximos passos
+s = slide_conteudo(11, "Próximos passos", "O que ainda não funciona bem e o que vem a seguir",
+                   "2 min. Os limites foram medidos, não suposições. O piloto mede o ponto de partida (slide 4) "
+                   "e mostra quais layouts reais dão mais trabalho, que é o que o mapa precisa aprender.")
+w = colunas(2)
+cartao(s, MARGEM, TOPO, w, Inches(3.9), "Limites medidos",
+       ["O mapa quase não fecha em layout real (1 em 68).",
+        "Tabela sem espaço entre as colunas vai quase toda para conferir.",
+        "Página escaneada vai sempre para conferir.",
+        "A planilha não converte moeda."], rotulo="HOJE")
+cartao(s, MARGEM + w + VAO, TOPO, w, Inches(3.9), "Próximos passos",
+       ["Piloto com 1 mês de tabelas reais, medindo o ponto de partida.",
+        "Ensinar o mapa com os layouts reais dos fornecedores.",
+        "Levar a aprovação para dentro do ERP."], destaque=True, rotulo="A SEGUIR")
+
+# 12. Fecho
+s = slide_escuro("~30 s. Fechar no pedido concreto. Deixar o link do repositório e abrir para perguntas.")
+texto(s, MARGEM, Inches(1.5), UTIL, Inches(1.0), "Para o piloto, preciso de duas coisas", 40, PAPEL, TITULO, negrito=True)
+for i, (valor, legenda) in enumerate([("1 mês", "de tabelas reais dos fornecedores"),
+                                      ("1 hora", "com quem digita os preços hoje")]):
+    x = MARGEM + i * (colunas(2) + VAO)
+    texto(s, x, Inches(3.0), Inches(5.5), Inches(1.2), valor, 64, DESTAQUE_ESCURO, CORPO, negrito=True)
+    texto(s, x, Inches(4.3), Inches(5.5), Inches(0.6), legenda, 24, PAPEL)
+texto(s, MARGEM, Inches(6.2), UTIL, Inches(0.5), "github.com/Nick-Tostes/extrator-tabelas-de-preco", 20, BORDA)
+
+prs.save(SAIDA)
+print("deck:", SAIDA)

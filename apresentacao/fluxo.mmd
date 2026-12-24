@@ -1,0 +1,24 @@
+flowchart TD
+    A[PDF do fornecedor] --> B{Portão: vazio, mais de 20 MB, não é PDF?}
+    B -- sim --> R[Recusa com o motivo para a pessoa]
+    B -- não --> C{Mesmo arquivo já processado?}
+    C -- sim --> D[Resultado anterior, sem custo]
+    C -- não --> E[Leitura em processo isolado, com tempo e memória limitados]
+    E -- senha, mais de 300 páginas, danificado --> R
+    E --> E2[Texto de cada página; imagem da página escaneada, com tabela em figura ou com números sobrepostos]
+    E2 --> F{Mesmo conteúdo de outro arquivo?}
+    F -- sim --> D
+    F -- não --> G{Layout com mapa promovido?}
+    G -- sim --> H[Mapa: só código, custo zero]
+    G -- não --> I[IA lê em lotes de 5 páginas, sem ferramentas, resposta em formato fixo]
+    H -- mapa deixou de servir --> I
+    I -- não é tabela, frete ou serviço, ilegível --> R
+    I --> J[Conferência por código: preço no texto e na linha ou coluna do item, moeda, vigência, riscado, duplicata]
+    H --> J
+    J --> K{Mesmos itens e preços de outro arquivo?}
+    K -- sim --> D
+    K -- não --> L[Comparação com a base por fornecedor, código e variação: novo, igual, alterado, conflito, sumiu]
+    L --> M[Planilha: Preços com OK ou CONFERIR e prioridade, Mudanças, Resumo, Legenda]
+    M --> N{Pessoa confere, corrige preço e moeda e aprova}
+    N --> O[(Base de preços: só linhas OK)]
+    N --> P[Mapa do layout, aprendido da IA: promovido depois de 3 aprovações em que concordou com ela]

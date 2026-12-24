@@ -1,0 +1,130 @@
+# Extrator de tabelas de preço
+
+Lê a tabela de preço que o fornecedor manda em PDF e devolve uma planilha com produto, variação
+e preço. Cada linha sai como **OK** ou **CONFERIR**, com o motivo. Nada entra na base de preços
+sem a aprovação de uma pessoa.
+
+A métrica que importa é o **erro silencioso**: preço errado marcado como OK. É o erro que chega
+ao sistema sem ninguém perceber. Preço que o sistema não consegue confirmar vai para conferir.
+
+## Resultado medido
+
+| Conjunto | Preços esperados | Certos | Erro silencioso | Linhas para conferir | Custo |
+|---|---|---|---|---|---|
+| Desenvolvimento (31 casos com gabarito) | 569 | 568 | 0 | 40,9% (3,3% em prioridade alta) | US$ 0,57 no total |
+| PDF de exemplo do case (5 páginas) | 99 | 99 | 0 | 12 de 104 linhas | US$ 0,10 |
+
+O PDF de exemplo faz parte do desenvolvimento e serviu para ajustar regras, então **não é prova
+cega**. A prova cega foram 6 rodadas, com 91 envios. A última repetiu arquivos das anteriores,
+para pegar regressão. Cada rodada rodou uma vez, sem ajuste no meio. O que ela achou virou regra geral e teste, e depois a rodada passou
+a fazer parte do desenvolvimento. Dois exemplos:
+- a coluna em dólar de uma tabela em reais;
+- a vírgula decimal lida como milhar.
+
+A taxa de conferência é alta de propósito. A maior parte é de prioridade baixa: o preço foi
+achado no texto, mas a posição na tabela não se confirmou, ou a página é uma imagem.
+
+## Como rodar
+
+```bash
+python -m venv .venv
+.venv/Scripts/python -m pip install -e ".[dev]"
+copy .env.example .env      # e preencha ANTHROPIC_API_KEY
+```
+
+```bash
+# lê os PDFs e gera a planilha
+.venv/Scripts/python -m extrator processar tabela.pdf --saida saida/planilha.xlsx
+
+# grava na base o que a pessoa conferiu (com a planilha revisada, vale o que ela corrigiu)
+.venv/Scripts/python -m extrator aprovar tabela.pdf --planilha saida/planilha.xlsx
+
+# preços vigentes da base
+.venv/Scripts/python -m extrator exportar-base --saida saida/base.xlsx
+```
+
+O modelo padrão é o Claude Sonnet 5.6 (`EXTRATOR_MODELO` troca). A base e os mapas ficam em
+`base/` e `mapas/` (`EXTRATOR_BASE` e `EXTRATOR_MAPAS` trocam).
+
+## Como funciona
+
+```mermaid
+flowchart TD
+    A[PDF do fornecedor] --> B{Portão: vazio, mais de 20 MB, não é PDF?}
+    B -- sim --> R[Recusa com o motivo para a pessoa]
+    B -- não --> C{Mesmo arquivo já processado?}
+    C -- sim --> D[Resultado anterior, sem custo]
+    C -- não --> E[Leitura em processo isolado, com tempo e memória limitados]
+    E -- senha, mais de 300 páginas, danificado --> R
+    E --> E2[Texto de cada página; imagem da página escaneada, com tabela em figura ou com números sobrepostos]
+    E2 --> F{Mesmo conteúdo de outro arquivo?}
+    F -- sim --> D
+    F -- não --> G{Layout com mapa promovido?}
+    G -- sim --> H[Mapa: só código, custo zero]
+    G -- não --> I[IA lê em lotes de 5 páginas, sem ferramentas, resposta em formato fixo]
+    H -- mapa deixou de servir --> I
+    I -- não é tabela, frete ou serviço, ilegível --> R
+    I --> J[Conferência por código: preço no texto e na linha ou coluna do item, moeda, vigência, riscado, duplicata]
+    H --> J
+    J --> K{Mesmos itens e preços de outro arquivo?}
+    K -- sim --> D
+    K -- não --> L[Comparação com a base por fornecedor, código e variação: novo, igual, alterado, conflito, sumiu]
+    L --> M[Planilha: Preços com OK ou CONFERIR e prioridade, Mudanças, Resumo, Legenda]
+    M --> N{Pessoa confere, corrige preço e moeda e aprova}
+    N --> O[(Base de preços: só linhas OK)]
+    N --> P[Mapa do layout, aprendido da IA: promovido depois de 3 aprovações em que concordou com ela]
+```
+
+Cada parte faz uma coisa:
+- **IA:** lê a tabela e devolve o preço como está escrito. Não converte nem decide nada.
+- **Código:** converte o número, procura o preço no texto da página, na linha ou na coluna do
+  item, e decide OK ou CONFERIR. Também compara com a base.
+- **Pessoa:** confere o que ficou em CONFERIR, começando pela prioridade alta, e aprova.
+
+## Segurança
+
+O PDF é tratado como dado hostil. Nenhuma proteção depende de a IA obedecer.
+
+| Ameaça | Controle |
+|---|---|
+| Arquivo malicioso | O tipo é conferido pelos bytes, não pela extensão. Limites de 20 MB e 300 páginas. PDF com senha é recusado. Só se extrai texto e imagem, nada de JavaScript, anexo ou formulário. A leitura roda num processo separado, com tempo limite e, no Linux, limite de memória |
+| Instrução escondida no PDF | A IA não tem ferramentas e só responde no formato fixo. Um preço alterado por ela não aparece no texto, e a conferência pega. A página com texto que parece instrução gera alerta e vai para conferir |
+| Mapa envenenado | O mapa é JSON validado, sem código nem expressão regular. Só é promovido depois de 3 concordâncias aprovadas por uma pessoa |
+| Fórmula na planilha | Todo texto entra na planilha como texto: um produto chamado `=HYPERLINK(...)` nunca vira fórmula |
+| Custo | `max_tokens` fixo por chamada, chave exclusiva do projeto, com teto de gasto no console |
+
+Os ataques testados ficam em `tests/ataques/`.
+
+## Limites conhecidos
+
+- **O mapa aprendido quase não fechou nos layouts reais:** isso aconteceu 1 vez em 68 arquivos da
+  prova. Nas tabelas em que o texto da página divide uma coluna em duas, o mapa não reproduz a
+  leitura da IA e não é promovido. A queda de custo com o uso só está demonstrada com PDFs
+  sintéticos (`apresentacao/demo_mapa.py`).
+- **Tabela sem espaço entre as colunas vai quase toda para conferir** (por exemplo, Tapetes
+  Zanzará), em prioridade baixa.
+- **Página escaneada vai sempre para conferir:** não há texto para confirmar o preço.
+- **Em reais, a vírgula é decimal:** "R$ 1,250" sai 1,25. Se o fornecedor usar o costume
+  americano sem centavos, o preço sai errado.
+- **A planilha não converte moeda:** cada linha traz a sua, e o Resumo avisa.
+- **A IA varia entre execuções:** o código não depende de um campo só dela. O item riscado, por
+  exemplo, é pego pelo campo e também pela observação.
+
+## Estrutura e testes
+
+```
+extrator/      leitura, IA, conferência, base, mapa, planilha e linha de comando
+tests/         testes de unidade, ataques/ e fabrica/ (gera os PDFs de teste)
+avaliar.py     medição contra gabarito
+gravacao.py    grava e repete as respostas da IA, para medir de novo sem custo
+apresentacao/  fluxos e demonstração do mapa
+_docs/         especificação e planos
+```
+
+```bash
+.venv/Scripts/python -m pytest          # 284 testes, sem IA
+.venv/Scripts/python -m pytest -m ia    # testes com a API real
+.venv/Scripts/python avaliar.py dados/desenvolvimento --respostas <pasta>   # mede de novo, sem custo
+```
+
+Os PDFs de teste e os gabaritos (`dados/`) ficam fora do repositório.

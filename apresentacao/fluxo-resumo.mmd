@@ -1,0 +1,10 @@
+flowchart TB
+    subgraph ler [Ler e conferir]
+        direction LR
+        A[PDF] --> B[Portão] --> C[IA ou mapa lê] --> D[Código confere]
+    end
+    subgraph decidir [Comparar e aprovar]
+        direction LR
+        E[Compara com a base] --> F[Planilha] --> G[Pessoa aprova] --> H[(Base de preços)]
+    end
+    ler --> decidir

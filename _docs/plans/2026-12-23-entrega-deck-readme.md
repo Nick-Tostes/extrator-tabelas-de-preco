@@ -165,3 +165,23 @@ flowchart TD
   e pela `ui-ux-pro-max`.
 - README renderiza no GitHub com o fluxo Mermaid.
 - Pasta de entrega montada nos Downloads.
+
+## Resultado (24/12/2026)
+
+- Planilha do PDF de exemplo refeita com a v0.2.4 (API real, base limpa): 99 de 99 certas, 0 erro
+  silencioso, 104 linhas, 12 para conferir (2 em prioridade alta), US$ 0,10.
+- Fluxo completo atualizado (`apresentacao/fluxo.mmd`, no README) e fluxo resumido do slide
+  (`apresentacao/fluxo-resumo.mmd`), desenhados por `apresentacao/desenhar_fluxo.py`.
+  - O resumido saiu em duas linhas de 4 caixas: numa linha só, a letra ficava com uns 7 pt.
+  - Os rótulos do resumido são curtos para o texto crescer no slide.
+- README, resumo das ferramentas e deck de 12 slides (PPTX e PDF), com os textos revisados pela
+  `conteudo-natural`: a varredura não achou padrão de texto de IA.
+- Revisão visual em 3 passadas, a última por um subagente que não viu o código. As correções:
+  - letra do corpo, dos rótulos e do rodapé maior;
+  - números em Calibri, porque a Georgia tem algarismos de altura variável e o "0" virava "o";
+  - títulos com uma linha só;
+  - cartões na altura do conteúdo;
+  - seções certas no rodapé.
+- `ui-ux-pro-max`: todos os pares de cor passam de 4,5:1, e o menor é o destaque sobre o fundo, com
+  4,92. As cores do fluxo seguem o tema padrão do Mermaid, por regra do projeto.
+- Sem as notas das rodadas 2 a 4 e do bloco final, o deck mostra o que foi medido e não cita nota.
