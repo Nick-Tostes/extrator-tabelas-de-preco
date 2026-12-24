@@ -110,7 +110,7 @@ gabarito, e por isso aparece separada:
 
 | | 0.4.1, rodada única | 0.5.0, depois da prova |
 |---|---|---|
-| Arquivos que passaram | 12 de 22 (15 com as linhas para conferir aprovadas) | 20 de 22 |
+| Arquivos que passaram, com as linhas para conferir aprovadas | 15 de 22 (12 sem a aprovação) | 20 de 22 |
 | Preços certos | 158 de 160 | 160 de 160 |
 | Preço errado gravado como OK | 0 | 0 |
 | Medidas certas | 50 de 69, nenhuma errada | 69 de 69 |

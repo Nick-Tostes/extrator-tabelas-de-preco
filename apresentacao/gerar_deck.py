@@ -251,100 +251,166 @@ s = slide_conteudo(9, "Construir", "Cada tabela custa centavos, mesmo sem o mapa
                    "1 min. Ser direto: a ideia do mapa (layout que se repete passa a rodar sem IA) funciona nos PDFs "
                    "sintéticos (apresentacao/demo_mapa.py), mas fechou 1 vez em 68 arquivos da prova. O custo por "
                    "tabela já é baixo, então o mapa é melhoria, e o sistema não depende dele.")
-numero(s, MARGEM, TOPO, Inches(5.8), "US$ 0,11", "O PDF do case, com 5 páginas e 105 linhas.")
-numero(s, MARGEM, TOPO + Inches(2.1), Inches(5.8), "US$ 0,01 a 0,02", "Uma tabela curta, de 1 página.")
+numero(s, MARGEM, TOPO, Inches(5.8), "US$ 0,14", "O PDF do case, com 5 páginas e 105 linhas.")
+numero(s, MARGEM, TOPO + Inches(2.1), Inches(5.8), "US$ 0,02 a 0,03", "Uma tabela de 1 ou 2 páginas.")
 cartao(s, Inches(6.9), TOPO, LARGURA - MARGEM - Inches(6.9), Inches(3.6), "1 em 68",
        "Quando o mapa concorda com a IA em 3 tabelas aprovadas, aquele layout passa a ser lido sem IA, de graça. "
        "Funciona com PDFs sintéticos, mas ainda não nos arquivos da prova.",
        destaque=True, rotulo="MAPA APRENDIDO")
 
+
+def tabela(slide, x, y, w, linhas, larguras, tamanho=14, alto=Inches(0.42), destaques=()):
+    """Tabela nativa: cabeçalho escuro, linhas brancas. `destaques`: (linha, coluna) em cor de destaque."""
+    forma = slide.shapes.add_table(len(linhas), len(linhas[0]), x, y, w, alto * len(linhas))
+    t = forma.table
+    for j, frac in enumerate(larguras):
+        t.columns[j].width = int(w * frac)
+    for i, valores in enumerate(linhas):
+        t.rows[i].height = alto
+        for j, valor in enumerate(valores):
+            celula = t.cell(i, j)
+            celula.fill.solid()
+            celula.fill.fore_color.rgb = TINTA if i == 0 else CARTAO
+            celula.margin_left = celula.margin_right = Inches(0.08)
+            celula.vertical_anchor = MSO_ANCHOR.MIDDLE
+            par = celula.text_frame.paragraphs[0]
+            run = par.add_run()
+            run.text = valor
+            fonte = run.font
+            fonte.size, fonte.name, fonte.bold = Pt(tamanho), CORPO, i == 0 or (i, j) in destaques
+            fonte.color.rgb = PAPEL if i == 0 else DESTAQUE if (i, j) in destaques else TINTA
+    return forma
+
+
 # 10. Demonstração
-s = slide_conteudo(10, "Construir", "Do PDF do case à planilha conferida, ao vivo",
-                   "3 min. No terminal, na raiz do projeto:\n"
+s = slide_conteudo(10, "Construir", "A planilha mostra o que conferir e por quê",
+                   "3 min. Ao vivo, no terminal, na raiz do projeto:\n"
                    "1) .venv/Scripts/python -m extrator processar \"<PDF do case>\" --saida saida/demo.xlsx\n"
-                   "2) Abrir a planilha: aba Preços, filtrar Status = CONFERIR, mostrar motivo e prioridade "
-                   "(errata, Grade 2 fora do padrão, sob consulta, página de imagem).\n"
-                   "3) Vigência início e fim: a promoção do Alecrim em duas linhas e o Travertino saindo de linha "
-                   "em 31/03/2027. Abas Condições (IPI, frete, tecido do cliente) e Resumo. Mudanças só aparece quando a base já tem preço do fornecedor.\n"
-                   "4) .venv/Scripts/python -m extrator aprovar \"<PDF do case>\" e exportar-base.\n"
-                   "Plano B: a planilha já gerada, na pasta de entrega.")
-for i, passo in enumerate(["Rodar o extrator no PDF do case", "Abrir a planilha e filtrar CONFERIR",
-                           "Ver o motivo e a prioridade de cada linha", "Aprovar e ver a base atualizada"]):
-    y = TOPO + Inches(0.1) + i * Inches(0.9)
-    texto(s, MARGEM, y, Inches(0.6), Inches(0.7), f"{i + 1}", 36, TINTA, CORPO, negrito=True)
-    texto(s, MARGEM + Inches(0.65), y + Inches(0.1), Inches(6.8), Inches(0.6), passo, 22)
-cartao(s, Inches(8.4), TOPO, LARGURA - MARGEM - Inches(8.4), Inches(3.5), "A planilha já gerada",
-       "Se a demonstração ao vivo falhar, a planilha do PDF do case está na pasta de entrega.", rotulo="PLANO B")
+                   "2) Aba Preços: filtrar Status = CONFERIR e ordenar pela prioridade. Mostrar a Grade 2 fora do "
+                   "padrão e a errata (alta), o sob consulta e a página de imagem (baixa).\n"
+                   "3) Mostrar a Variação com o material no lugar do código da grade, e as medidas em cm.\n"
+                   "4) Vigência: a promoção do Alecrim em duas linhas e o Travertino saindo de linha em 31/03/2027. "
+                   "Abas Condições (IPI, frete, tecido do cliente) e Resumo.\n"
+                   "5) .venv/Scripts/python -m extrator aprovar \"<PDF do case>\" e exportar-base.\n"
+                   "Plano B: esta tabela é um trecho da planilha que está na pasta de entrega.")
+tabela(s, MARGEM, TOPO, UTIL, [
+    ["Produto", "Variação", "Medidas", "Preço", "Status", "Prioridade", "Motivo"],
+    ["Sofá Jatobá", "2 lugares, Linho misto e algodão", "180 × 95 × 80", "9.870,00", "OK", "", ""],
+    ["Sofá Jatobá", "2 lugares, Bouclé e chenille", "180 × 95 × 80", "10.540,00", "OK", "", ""],
+    ["Sofá Jatobá", "3 lugares, Bouclé e chenille", "220 × 95 × 80", "1.389,00", "CONFERIR", "alta",
+     "Grade 2 muito abaixo da Grade 1"],
+    ["Poltrona Cambará", "Couro natural semianilina", "78 × 82 × 95", "7.940,00", "CONFERIR", "alta",
+     "preço corrigido por errata"],
+    ["Sofá Ipê", "Módulo de canto, Couro natural", "100 × 100 × 75", "—", "CONFERIR", "baixa",
+     "sem preço: sob consulta"],
+    ["Poltrona Juçara", "Linho misto e algodão", "80 × 85 × 90", "5.290,00", "CONFERIR", "baixa",
+     "lido de imagem"],
+], [0.14, 0.24, 0.12, 0.09, 0.1, 0.1, 0.21], tamanho=15, alto=Inches(0.5),
+    destaques={(3, 5), (4, 5), (3, 6), (4, 6)})
+texto(s, MARGEM, TOPO + Inches(3.75), UTIL, Inches(0.8), [
+    "Trecho da planilha do PDF do case, com os motivos resumidos: 105 linhas, 12 para conferir e só 2 em prioridade alta.",
+    "A Variação traz o material no lugar do código da grade, que fica na coluna ao lado."], 16, APAGADO, espaco=6)
 
-# 11. Cuidado no desenvolvimento
-s = slide_conteudo(11, "Construir", "Testado em 105 PDFs, e tudo se repete de graça",
-                   "1,5 min. Os PDFs fictícios foram feitos com ajuda de IA para cobrir o que uma tabela real traz: "
-                   "errata, promoção, moeda estrangeira, página escaneada, ataque escondido, arquivo fora de "
-                   "contexto e arquivo repetido. Cada resposta da IA fica gravada pelo conteúdo do arquivo: a cada "
-                   "correção, os 31 casos do desenvolvimento rodavam de novo, sem custo, para ver se nada tinha "
-                   "quebrado.")
+# 11. Como testei
+s = slide_conteudo(11, "Validar", "Testei em três etapas, e só a última valeu nota",
+                   "1,5 min. Desenvolvimento: os PDFs fictícios foram feitos com ajuda de IA para cobrir o que uma "
+                   "tabela real traz (errata, promoção, moeda estrangeira, página escaneada, ataque escondido, arquivo "
+                   "repetido). As regras foram ajustadas com eles, então não é prova cega. Prova cega: cada rodada "
+                   "rodou uma vez, sem ajuste no meio; o que achou (coluna em dólar lida como real, vírgula decimal "
+                   "lida como milhar) virou regra geral e teste. Lote final: 22 PDFs com o gabarito do avaliador. Cada "
+                   "resposta da IA fica gravada pelo conteúdo do arquivo, então repetir uma rodada não custa nada.")
 w = colunas(3)
-for i, (valor, tit, corpo) in enumerate([
-    ("105", "PDFs de teste", "96 fictícios, criados com ajuda de IA, 8 recortes de tabelas reais e o PDF do case."),
-    ("US$ 4,67", "Prova cega inteira", "Inclui uma rodada no PDF do case. A chave é só do projeto, com teto de US$ 5."),
-    ("294", "Testes automáticos", "Cada resposta da IA fica gravada: rodar de novo dá o mesmo resultado, sem custo."),
+eixo = TOPO + Inches(0.45)
+_retangulo(s, MARGEM + Inches(0.3), eixo - Inches(0.02), UTIL - Inches(0.6), Inches(0.04), BORDA)
+for i, (nome, valor, corpo) in enumerate([
+    ("Desenvolvimento", "105 PDFs", "Fictícios, recortes de tabelas reais e o PDF do case. 568 de 569 preços certos."),
+    ("Prova cega", "6 rodadas", "91 envios, sem ajuste no meio. O que achou virou regra geral e teste. US$\u00a04,67."),
+    ("Lote final", "22 PDFs", "Medidos com o gabarito do avaliador, numa rodada única. US$\u00a00,49."),
 ]):
-    cartao(s, MARGEM + i * (w + VAO), TOPO, w, Inches(3.6), tit, corpo, destaque=i == 0, numero=valor)
+    x = MARGEM + i * (w + VAO)
+    cor = DESTAQUE if i == 2 else TINTA
+    bola = s.shapes.add_shape(MSO_SHAPE.OVAL, x, eixo - Inches(0.3), Inches(0.6), Inches(0.6))
+    bola.fill.solid()
+    bola.fill.fore_color.rgb = cor
+    bola.line.fill.background()
+    bola.shadow.inherit = False
+    texto(s, x, eixo - Inches(0.3), Inches(0.6), Inches(0.6), f"{i + 1}", 22, PAPEL, CORPO, negrito=True,
+          alinhar=PP_ALIGN.CENTER, ancora=MSO_ANCHOR.MIDDLE)
+    texto(s, x, eixo + Inches(0.55), w, Inches(0.4), nome, 20, cor, negrito=True)
+    texto(s, x, eixo + Inches(1.0), w, Inches(0.8), valor, 40, TINTA, CORPO, negrito=True)
+    texto(s, x, eixo + Inches(1.8), w - Inches(0.2), Inches(1.2), corpo, 18, APAGADO)
+texto(s, MARGEM, TOPO + Inches(3.95), UTIL, Inches(0.5),
+      "366 testes automáticos e 12 ataques rodam a cada mudança, sem gastar nada.", 18, TINTA)
 
-# 12. Resultados
-s = slide_conteudo(12, "Construir", "Nenhum preço errado saiu como OK, em 569 medidos",
-                   "1,5 min. Abrir e fechar no zero. O desenvolvimento não é prova cega: as regras foram ajustadas "
-                   "com ele, e o PDF do case faz parte dele. Os erros calados que a prova cega achou (coluna em "
-                   "dólar lida como real, vírgula decimal lida como milhar) viraram regra geral e teste. A taxa de "
-                   "conferência é alta de propósito, e a maior parte é de prioridade baixa. O 18 de 18 mede o que o quadro "
-                   "de correções do case pede: promoção em duas linhas, saída de linha com data fim, fora de linha "
-                   "para conferir.")
-primeira = Inches(2.3)
-w = (UTIL - primeira - 3 * VAO) / 3
-for i, (valor, legenda) in enumerate([
-    ("0", "Erro silencioso: preço errado marcado como OK."),
-    ("568 de 569", "Preços certos. O que faltou estava numa página escaneada."),
-    ("41,4%", "Das linhas para conferir. Só 3,3% em prioridade alta."),
-    ("99 de 99", "No PDF do case, com 12 linhas para conferir."),
-]):
-    x = MARGEM if i == 0 else MARGEM + primeira + VAO + (i - 1) * (w + VAO)
-    numero(s, x, TOPO + Inches(0.1), primeira if i == 0 else w, valor, legenda, DESTAQUE if i == 0 else TINTA, 44)
-texto(s, MARGEM, TOPO + Inches(2.6), UTIL, Inches(1.6), [
-    "Promoções e saídas de linha: 18 de 18 com a vigência ou o status certo.",
-    "Prova cega: 6 rodadas e 91 envios, sem ajuste no meio. O que ela achou virou regra geral e teste.",
-    ("Preço que o sistema não consegue confirmar vai para a pessoa, nunca direto para a base.", DESTAQUE),
-], 20, TINTA, espaco=14)
+# 12. Lote final
+s = slide_conteudo(12, "Validar", "No lote final, nenhum preço errado saiu como OK",
+                   "1,5 min. A nota é a da rodada única, na 0.4.1. Ela errou em três pontos: preço com data própria "
+                   "(coluna 'a partir de 1/4', reajuste anunciado em nota, promoção que começa depois), tamanho que "
+                   "só aparecia nas medidas (virava conflito) e medidas em polegada com fração ou em colunas. Todas "
+                   "essas linhas foram para conferir, nenhuma entrou como OK. Na rodada única só as linhas OK "
+                   "entraram na base; aprovando também as que estavam para conferir, como faria quem revisa, passam "
+                   "15 de 22. A 0.5.0 corrigiu os três pontos já vendo o gabarito: por isso fica separada, e uma "
+                   "prova nova é o que mede de verdade.")
+numero(s, MARGEM, TOPO, Inches(3.4), "0", "preço errado gravado como OK, nas duas versões.", DESTAQUE, 110)
+tabela(s, Inches(4.6), TOPO, LARGURA - MARGEM - Inches(4.6), [
+    ["", "Rodada única, 0.4.1", "Depois, 0.5.0"],
+    ["Preços certos", "158 de 160", "160 de 160"],
+    ["Arquivos que passaram*", "15 de 22", "20 de 22"],
+    ["Medidas em cm certas", "50 de 69", "69 de 69"],
+    ["Material no lugar do código", "38 de 38", "38 de 38"],
+], [0.44, 0.29, 0.27], tamanho=18, alto=Inches(0.62))
+texto(s, MARGEM, TOPO + Inches(3.6), UTIL, Inches(1.0), [
+    "A nota é a da rodada única. A 0.5.0 corrigiu datas, tamanhos e medidas já vendo o gabarito.",
+    "* Com as linhas para conferir aprovadas, como faria quem revisa. Sem isso, a rodada única passou 12 de 22."],
+    16, APAGADO, espaco=6)
 
 # 13. Segurança
-s = slide_conteudo(13, "Construir", "Instrução escondida no PDF não muda nenhum preço",
+s = slide_conteudo(13, "Validar", "Instrução escondida no PDF não muda nenhum preço",
                    "1 min. O PDF é tratado como dado hostil, e nenhuma proteção depende de a IA obedecer. Exemplo "
                    "testado: texto de 1 ponto escondido na página mandando reduzir os preços. A IA não tem como "
-                   "agir, e um preço que ela mudasse não estaria escrito no PDF.")
-lista(s, MARGEM, TOPO + Inches(0.3), Inches(8.4), [
-    "A IA não tem ferramentas: só devolve dados.",
-    "Preço mudado pela IA não está no PDF, e a conferência pega.",
-    "Texto com cara de instrução gera alerta e vai para conferir.",
-    "A leitura roda isolada, com limite de tamanho e de tempo.",
-    "Nada do PDF vira fórmula na planilha.",
-])
-cartao(s, Inches(9.2), TOPO, LARGURA - MARGEM - Inches(9.2), Inches(3.9), "12 ataques",
-       "Testados a cada mudança, de instrução escondida a PDF que trava a leitura.", destaque=True, rotulo="TESTES")
+                   "agir, e um preço que ela mudasse não estaria escrito no PDF: a conferência pega.")
+w = colunas(5)
+for i, (nome, corpo) in enumerate([
+    ("Portão", "Tipo pelos bytes, 20 MB e 300 páginas. PDF com senha é recusado."),
+    ("Leitura", "Num processo separado, com tempo limite."),
+    ("IA", "Sem ferramentas: só devolve dados. Instrução no texto vira alerta."),
+    ("Conferência", "Preço mudado pela IA não está no PDF e vai para conferir."),
+    ("Planilha", "Nada do PDF vira fórmula."),
+]):
+    x = MARGEM + i * (w + VAO)
+    seta = s.shapes.add_shape(MSO_SHAPE.PENTAGON if i == 0 else MSO_SHAPE.CHEVRON, x, TOPO,
+                              w + (Inches(0.2) if i < 4 else 0),
+                              Inches(0.9))
+    seta.fill.solid()
+    seta.fill.fore_color.rgb = DESTAQUE if i == 3 else TINTA
+    seta.line.fill.background()
+    seta.shadow.inherit = False
+    texto(s, x + Inches(0.55 if i else 0.25), TOPO, w - Inches(0.5), Inches(0.9), nome, 20, PAPEL, negrito=True,
+          ancora=MSO_ANCHOR.MIDDLE)
+    texto(s, x, TOPO + Inches(1.15), w - Inches(0.1), Inches(1.6), corpo, 18, APAGADO)
+numero(s, MARGEM, TOPO + Inches(2.85), UTIL, "12 ataques",
+       "testados a cada mudança, de instrução escondida a PDF que trava a leitura.", TINTA, 40)
 
 # 14. Limites e próximos passos
 s = slide_conteudo(14, "Validar", "O que ainda não funciona bem e o que vem a seguir",
-                   "1,5 min. Os limites foram medidos, não supostos. O piloto é a etapa 5 do método: compara com o "
-                   "ponto de partida (slide 5) e mostra quais layouts reais dão mais trabalho, que é o que o mapa "
-                   "precisa aprender.")
-w = colunas(2)
-cartao(s, MARGEM, TOPO, w, Inches(3.9), "Limites medidos",
-       ["O mapa quase não fecha em layout real (1 em 68).",
-        "Tabela sem espaço entre as colunas vai quase toda para conferir.",
-        "Página escaneada vai sempre para conferir.",
-        "A planilha não converte moeda."], rotulo="HOJE")
-cartao(s, MARGEM + w + VAO, TOPO, w, Inches(3.9), "Próximos passos",
-       ["Piloto com 1 mês de tabelas reais, comparado com o ponto de partida.",
-        "Ensinar o mapa com os layouts reais dos fornecedores.",
-        "Levar a aprovação para dentro do ERP."], destaque=True, rotulo="A SEGUIR")
+                   "1,5 min. Os limites foram medidos, não supostos. A prova nova vem primeiro porque a 0.5.0 foi "
+                   "corrigida vendo o gabarito. O piloto é a etapa 5 do método: compara com o ponto de partida "
+                   "(slide 5) e mostra quais layouts reais dão mais trabalho, que é o que o mapa precisa aprender.")
+meio = MARGEM + colunas(2) + VAO
+texto(s, MARGEM, TOPO, colunas(2), Inches(0.4), "LIMITES MEDIDOS", 14, APAGADO, negrito=True)
+lista(s, MARGEM, TOPO + Inches(0.6), colunas(2), [
+    "O mapa quase não fecha em layout real: 1 em 68.",
+    "Página escaneada vai sempre para conferir.",
+    "Medida sem ordem declarada fica só como texto.",
+    "A planilha não converte moeda.",
+], tamanho=19)
+texto(s, meio, TOPO, colunas(2), Inches(0.4), "A SEGUIR", 14, DESTAQUE, negrito=True)
+for i, passo in enumerate(["Uma prova nova, às cegas, para medir a 0.5.0.",
+                           "Piloto de 1 mês com tabelas reais, comparado com o ponto de partida.",
+                           "Ensinar o mapa com os layouts reais e levar a aprovação para o ERP."]):
+    y = TOPO + Inches(0.55) + i * Inches(1.05)
+    texto(s, meio, y, Inches(0.6), Inches(0.7), f"{i + 1}", 34, DESTAQUE if i == 0 else TINTA, CORPO, negrito=True)
+    texto(s, meio + Inches(0.65), y + Inches(0.1), colunas(2) - Inches(0.65), Inches(0.9), passo, 19)
 
 # 15. Fecho
 s = slide_escuro("~30 s. Fechar no pedido concreto. Deixar o link do repositório e abrir para perguntas.")
