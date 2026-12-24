@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from openpyxl import load_workbook
 
-from extrator.modelos import Linha, Mudanca, ResultadoArquivo
+from extrator.modelos import Condicao, Linha, Mudanca, ResultadoArquivo
 from extrator.planilha import COLUNAS_PRECOS, FORMATO_PRECO, escrever_base, escrever_planilha, ler_revisao
 
 FORMULA = '=HYPERLINK("http://exemplo.invalido";"Clique")'
@@ -40,10 +40,11 @@ def test_abas_e_cabecalho(tmp_path):
 
 def test_preco_e_numero_e_vigencia_e_data(tmp_path):
     ws = _abrir(tmp_path, [_resultado()])["Preços"]
-    assert float(ws["L2"].value) == 189.9
-    assert ws["L2"].number_format == FORMATO_PRECO
-    assert ws["M2"].value == "BRL"
-    assert ws["N2"].value.date() == date(2026, 12, 1)
+    celula = {nome: ws.cell(row=2, column=COLUNAS_PRECOS.index(nome) + 1) for nome in COLUNAS_PRECOS}
+    assert float(celula["Preço"].value) == 189.9
+    assert celula["Preço"].number_format == FORMATO_PRECO
+    assert celula["Moeda"].value == "BRL"
+    assert celula["Vigência início"].value.date() == date(2026, 12, 1)
 
 
 def test_texto_com_igual_nao_vira_formula(tmp_path):
@@ -55,7 +56,45 @@ def test_texto_com_igual_nao_vira_formula(tmp_path):
 def test_tabela_com_filtro_e_cabecalho_congelado(tmp_path):
     ws = _abrir(tmp_path, [_resultado()])["Preços"]
     assert "Precos" in ws.tables
-    assert ws.freeze_panes == "A2"
+    assert ws.freeze_panes == "E2"  # cabeçalho e as colunas até Produto
+    assert COLUNAS_PRECOS[3] == "Produto"
+
+
+def test_status_prioridade_e_motivo_logo_depois_do_preco():
+    i = COLUNAS_PRECOS.index("Preço")
+    assert COLUNAS_PRECOS[i + 1:i + 4] == ["Status", "Prioridade", "Motivo"]
+    assert COLUNAS_PRECOS[i - 1] == "Moeda"
+
+
+def test_formato_das_abas_para_ler_e_imprimir(tmp_path):
+    r = _resultado()
+    r.alertas = ["texto longo de alerta"]
+    r.condicoes = [Condicao(pagina=1, texto="IPI incluso", confirmada=True)]
+    wb = _abrir(tmp_path, [r])
+    for ws in wb.worksheets:
+        topo = ws["A1"]
+        assert topo.font.b and topo.font.name == "Arial" and topo.font.color.rgb.endswith("FFFFFF")
+        assert topo.fill.start_color.rgb.endswith("000000")
+        assert ws["A2"].font.name == "Arial" and ws["A2"].alignment.vertical == "top"
+        assert ws.sheet_view.showGridLines is False
+        assert ws.page_setup.orientation == "landscape"
+        assert ws.page_setup.fitToWidth == 1 and ws.page_setup.fitToHeight == 0
+        assert ws.sheet_properties.pageSetUpPr.fitToPage
+        assert ws.print_title_rows == "$1:$1"
+    for aba, coluna in [("Preços", "Motivo"), ("Preços", "Observação"), ("Condições", "Condição"),
+                        ("Resumo", "Alertas"), ("Legenda", "Significado")]:
+        ws = wb[aba]
+        j = [c.value for c in ws[1]].index(coluna) + 1
+        assert ws.cell(row=2, column=j).alignment.wrap_text, (aba, coluna)
+    assert not wb["Preços"].cell(row=2, column=COLUNAS_PRECOS.index("Produto") + 1).alignment.wrap_text
+
+
+def test_mudancas_mostram_o_status_da_linha(tmp_path):
+    r = _resultado()
+    r.mudancas[0].status = "CONFERIR"
+    ws = _abrir(tmp_path, [r])["Mudanças"]
+    assert [c.value for c in ws[1]][:2] == ["Classificação", "Status"]
+    assert ws["B2"].value == "CONFERIR"
 
 
 def test_mudancas_sem_iguais(tmp_path):

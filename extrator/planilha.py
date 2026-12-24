@@ -11,7 +11,7 @@ from pathlib import Path
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.formatting.rule import FormulaRule
-from openpyxl.styles import Font, PatternFill
+from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.table import Table, TableStyleInfo
 
@@ -21,9 +21,9 @@ from extrator.modelos import MOEDAS, Linha, Mudanca, ResultadoArquivo, Revisada
 from extrator.normalizar import converter_preco
 
 COLUNAS_PRECOS = ["Nº", "Fornecedor", "Código do fornecedor", "Produto", "Variação", "Grade do fornecedor", "Medidas",
-                  "Largura (cm)", "Profundidade (cm)", "Altura (cm)", "Unidade", "Preço", "Moeda", "Vigência início",
-                  "Vigência fim", "Status", "Prioridade", "Motivo", "Observação", "Arquivo", "Página"]
-COLUNAS_MUDANCAS = ["Classificação", "Fornecedor", "Código do fornecedor", "Produto", "Variação",
+                  "Largura (cm)", "Profundidade (cm)", "Altura (cm)", "Unidade", "Moeda", "Preço", "Status",
+                  "Prioridade", "Motivo", "Observação", "Vigência início", "Vigência fim", "Arquivo", "Página"]
+COLUNAS_MUDANCAS = ["Classificação", "Status", "Fornecedor", "Código do fornecedor", "Produto", "Variação",
                     "Preço anterior", "Preço novo", "Moeda", "Variação (%)", "Vigência anterior", "Vigência nova",
                     "Vigência nova até"]
 COLUNAS_CONDICOES = ["Fornecedor", "Arquivo", "Página", "Condição", "Conferência"]
@@ -40,6 +40,9 @@ FORMATO_PCT = "0.00"
 FORMATO_CUSTO = "0.0000"
 DESTAQUE = PatternFill(start_color="FFF4CC", end_color="FFF4CC", fill_type="solid")
 DESTAQUE_ALTA = PatternFill(start_color="F8CBAD", end_color="F8CBAD", fill_type="solid")
+FONTE = "Arial"
+CABECALHO = PatternFill(start_color="000000", end_color="000000", fill_type="solid")
+COM_QUEBRA = {"Motivo", "Observação", "Condição", "Alertas"}  # texto longo: quebra a linha em vez de alargar
 
 LEGENDA = [
     ("Status OK", "Todas as conferências automáticas passaram."),
@@ -76,13 +79,31 @@ LEGENDA_MUDANCAS = [  # só quando a aba Mudanças existe
 ]
 
 
-def _escrever(ws, nome_tabela: str, colunas: list[str], linhas: list[list], formatos: dict[int, str]) -> None:
-    ws.append(colunas)
+def _cabecalho(ws) -> None:
     for celula in ws[1]:
-        celula.font = Font(bold=True)
+        celula.font = Font(name=FONTE, bold=True, color="FFFFFF")
+        celula.fill = CABECALHO
+        celula.alignment = Alignment(vertical="top")
+
+
+def _pagina(ws) -> None:
+    """Sem linhas de grade; impressão em paisagem, uma página de largura, repetindo o cabeçalho."""
+    ws.sheet_view.showGridLines = False
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.print_title_rows = "1:1"
+
+
+def _escrever(ws, nome_tabela: str, colunas: list[str], linhas: list[list], formatos: dict[int, str],
+              congelar: str = "A2") -> None:
+    ws.append(colunas)
+    _cabecalho(ws)
     for i, valores in enumerate(linhas, start=2):
         for j, valor in enumerate(valores, start=1):
             celula = ws.cell(row=i, column=j)
+            celula.font = Font(name=FONTE)
+            celula.alignment = Alignment(vertical="top", wrap_text=colunas[j - 1] in COM_QUEBRA)
             if isinstance(valor, str):
                 valor = ILLEGAL_CHARACTERS_RE.sub("", valor)  # caractere de controle quebra o .xlsx
             celula.value = valor
@@ -93,13 +114,14 @@ def _escrever(ws, nome_tabela: str, colunas: list[str], linhas: list[list], form
     ultima = get_column_letter(len(colunas))
     if linhas:
         ws.add_table(Table(displayName=nome_tabela, ref=f"A1:{ultima}{len(linhas) + 1}",
-                           tableStyleInfo=TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)))
+                           tableStyleInfo=TableStyleInfo(name="TableStyleLight1", showRowStripes=True)))
     else:
         ws.auto_filter.ref = f"A1:{ultima}1"
-    ws.freeze_panes = "A2"
+    ws.freeze_panes = congelar
+    _pagina(ws)
     for j, nome in enumerate(colunas, start=1):
         maior = max([len(nome)] + [len(str(v[j - 1])) for v in linhas if v[j - 1] is not None])
-        ws.column_dimensions[get_column_letter(j)].width = min(maior + 2, 60)
+        ws.column_dimensions[get_column_letter(j)].width = min(maior + 4, 60)  # folga para a letra em Arial e o botão do filtro
 
 
 def _precos(ws, linhas: list[Linha]) -> None:
@@ -108,12 +130,13 @@ def _precos(ws, linhas: list[Linha]) -> None:
     for l in linhas:
         numero[l.arquivo] += 1
         valores.append([numero[l.arquivo], l.fornecedor, l.codigo, l.produto, l.variacao_exibida, l.grade, l.medidas,
-                        l.largura, l.profundidade, l.altura, l.unidade, l.preco, l.moeda, l.vigencia, l.vigencia_fim,
-                        l.status, prioridade(l), "; ".join(l.motivos) or None, l.observacao, l.arquivo, l.pagina])
+                        l.largura, l.profundidade, l.altura, l.unidade, l.moeda, l.preco, l.status, prioridade(l),
+                        "; ".join(l.motivos) or None, l.observacao, l.vigencia, l.vigencia_fim, l.arquivo, l.pagina])
     indice = lambda nome: COLUNAS_PRECOS.index(nome) + 1
     _escrever(ws, "Precos", COLUNAS_PRECOS, valores, {indice("Preço"): FORMATO_PRECO,
                                                       indice("Vigência início"): FORMATO_DATA,
-                                                      indice("Vigência fim"): FORMATO_DATA})
+                                                      indice("Vigência fim"): FORMATO_DATA},
+              congelar=f"{get_column_letter(indice('Produto') + 1)}2")  # cabeçalho e colunas até Produto
     if linhas:
         faixa = f"A2:{get_column_letter(len(COLUNAS_PRECOS))}{len(linhas) + 1}"
         coluna = lambda nome: get_column_letter(indice(nome))
@@ -156,7 +179,7 @@ def ler_revisao(caminho: Path) -> dict[str, dict[int, Revisada]]:
 
 def _mudanca(m: Mudanca) -> list:
     pct = m.variacao_pct
-    return [m.classificacao, m.fornecedor, m.codigo, m.produto, m.variacao_material or m.variacao, m.preco_anterior, m.preco_novo, m.moeda,
+    return [m.classificacao, m.status, m.fornecedor, m.codigo, m.produto, m.variacao_material or m.variacao, m.preco_anterior, m.preco_novo, m.moeda,
             pct.quantize(Decimal("0.01")) if pct is not None else None, m.vigencia_anterior, m.vigencia_nova,
             m.vigencia_fim_nova]
 
@@ -190,12 +213,16 @@ def _resumo(r: ResultadoArquivo) -> list:
 
 def _legenda(ws, com_mudancas: bool = False) -> None:
     ws.append(["Item", "Significado"])
-    for celula in ws[1]:
-        celula.font = Font(bold=True)
+    _cabecalho(ws)
     for item, significado in LEGENDA + (LEGENDA_MUDANCAS if com_mudancas else []) + [("Versão", f"extrator {VERSAO}")]:
         ws.append([item, significado])
+        for celula in ws[ws.max_row]:
+            celula.font = Font(name=FONTE)
+            celula.alignment = Alignment(vertical="top", wrap_text=True)
     ws.column_dimensions["A"].width = 20
     ws.column_dimensions["B"].width = 90
+    ws.freeze_panes = "A2"
+    _pagina(ws)
 
 
 def escrever_planilha(caminho: Path, resultados: list[ResultadoArquivo]) -> None:
@@ -212,8 +239,10 @@ def escrever_planilha(caminho: Path, resultados: list[ResultadoArquivo]) -> None
     if com_mudancas:
         _escrever(wb.create_sheet("Mudanças"), "Mudancas", COLUNAS_MUDANCAS,
                   [_mudanca(m) for m in todas if m.classificacao != "igual"],
-                  {6: FORMATO_PRECO, 7: FORMATO_PRECO, 9: FORMATO_PCT, 10: FORMATO_DATA, 11: FORMATO_DATA,
-                   12: FORMATO_DATA})
+                  {COLUNAS_MUDANCAS.index(nome) + 1: formato for nome, formato in (
+                      ("Preço anterior", FORMATO_PRECO), ("Preço novo", FORMATO_PRECO), ("Variação (%)", FORMATO_PCT),
+                      ("Vigência anterior", FORMATO_DATA), ("Vigência nova", FORMATO_DATA),
+                      ("Vigência nova até", FORMATO_DATA))})
     condicoes = [[r.fornecedor, r.arquivo, c.pagina, c.texto,
                   "achada no texto" if c.confirmada else "não achada no texto: confira"]
                  for r in resultados if not r.repetido for c in r.condicoes]

@@ -83,6 +83,14 @@ def test_preco_diferente_mesma_vigencia_e_conflito_e_nao_grava(base):
     assert base.vigentes()[0].preco == Decimal("189.90")
 
 
+def test_mudanca_leva_o_status_da_linha_e_sumiu_fica_sem(base):
+    _aprovado(base, [_linha(), _linha(variacao="18 mm", preco="214.50")], "s1")
+    mudancas = {m.classificacao: m for m in base.classificar([_linha(preco="199.90"), _linha(produto="Cola")], FORN, HOJE)}
+    assert mudancas["conflito"].status == "CONFERIR"  # marcada pela própria comparação
+    assert mudancas["novo"].status == "OK"
+    assert mudancas["sumiu"].status is None
+
+
 def test_item_que_sumiu(base):
     _aprovado(base, [_linha(), _linha(variacao="18 mm", preco="214.50")], "s1")
     mudancas = base.classificar([_linha()], FORN, HOJE)

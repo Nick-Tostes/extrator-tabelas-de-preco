@@ -82,6 +82,7 @@ class Mudanca(BaseModel):
     vigencia_anterior: date | None = None
     vigencia_nova: date | None = None
     vigencia_fim_nova: date | None = None
+    status: str | None = None  # o da linha deste envio (OK ou CONFERIR); sumiu não tem linha
 
     @property
     def variacao_pct(self) -> Decimal | None:

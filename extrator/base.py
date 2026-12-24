@@ -148,7 +148,7 @@ class Base:
             achado = self._item_da_linha(forn_chave, linha, unicos)
             if achado is None:
                 chaves.add(chave(forn_chave, linha.codigo, linha.produto, linha.variacao))
-                mudancas.append(Mudanca(classificacao="novo", **dados))
+                mudancas.append(Mudanca(classificacao="novo", status=linha.status, **dados))
                 continue
             item, k = achado
             chaves.add(k)
@@ -163,7 +163,7 @@ class Base:
             else:
                 classificacao = "conflito"
                 linha.marcar(MOTIVO_CONFLITO_BASE)
-            mudancas.append(Mudanca(classificacao=classificacao, preco_anterior=preco,
+            mudancas.append(Mudanca(classificacao=classificacao, preco_anterior=preco, status=linha.status,
                                     vigencia_anterior=vigencia_anterior, **dados))
         da_base = self.con.execute("SELECT chave, fornecedor, codigo, produto, variacao, variacao_material, id "
                                    "FROM itens WHERE fornecedor_chave = ?", (forn_chave,)).fetchall()
