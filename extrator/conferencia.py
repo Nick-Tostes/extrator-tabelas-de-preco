@@ -25,6 +25,7 @@ _UNIDADE_APOS = re.compile(r"\s*(?:(?:mm|cm|m2|m|kg|g|ml|l|x)(?![a-z])|%)")
 _CELULA = re.compile(r"\S+(?: \S+)*")  # colunas do layout: separadas por 2 espaços ou mais
 # Célula sem preço ("—", "×", "sob consulta"): conta como coluna, para não deslocar as outras.
 _CELULA_VAZIA = re.compile(r"(?:(?<=\s\s)|^)[—–\-×x](?=\s\s|\s*$)|(?<!\S)(?:sob consulta|consulte)(?!\S)")
+_SO_MOEDA = re.compile(r"\(?(?:r\$|us\$|u\$s|\$|€|brl|usd|eur)\)?")  # "Tecido (R$)": o "(R$)" não é coluna
 _ENCHIMENTO = re.compile(r"[\s.·:*…\-–—]*")
 # Cara de código ("VD-140", "PD1107PT"), achado no texto mesmo que a IA não o tenha devolvido.
 _CARA_DE_CODIGO = re.compile(r"(?<![a-z0-9])(?:[a-z]{1,5}-\d{1,5}[a-z0-9]*|[a-z]{1,4}\d{3,}[a-z]*)(?![a-z0-9])")
@@ -86,7 +87,7 @@ def _padrao(valor: str) -> re.Pattern | None:
     return re.compile(r"(?<![a-z0-9])" + r"\s*".join(partes) + r"(?![a-z0-9])")
 
 
-def _precos(linha: str, formato: Formato, codigos: set[str]) -> list[tuple[int, int, Decimal]]:
+def _precos(linha: str, formato: Formato, codigos: set[str], moeda: str | None = None) -> list[tuple[int, int, Decimal]]:
     """Números da linha que podem ser preço: fora de código, medida, data e CNPJ."""
     proibido = [m.span() for m in _DATA_CNPJ.finditer(linha)]
     saida = []
@@ -95,7 +96,7 @@ def _precos(linha: str, formato: Formato, codigos: set[str]) -> list[tuple[int, 
         antes, depois = linha[max(0, i - 2):i], linha[f:f + 1]
         if (antes[-1:].isalpha() or (antes[-1:] == "-" and antes[:1].isalpha()) or depois.isalpha()
                 or _UNIDADE_APOS.match(linha, f) or any(a < f and i < b for a, b in proibido)
-                or m.group(0) in codigos or separador_suspeito(m.group(0), formato)):
+                or m.group(0) in codigos or separador_suspeito(m.group(0), formato, moeda)):
             continue
         valor = converter_preco(m.group(0), formato)
         if valor is not None:
@@ -146,7 +147,8 @@ def _celulas_rotuladas(linha: str, rotulos: set[re.Pattern]) -> list[tuple[int, 
     celulas, pos = [], 0
     for m in [*escolhidos, None]:
         trecho = linha[pos:m.start() if m else len(linha)]
-        celulas += [(pos + c.start(), c.group(0)) for c in _CELULA.finditer(trecho)]
+        celulas += [(pos + c.start(), c.group(0)) for c in _CELULA.finditer(trecho)
+                    if not _SO_MOEDA.fullmatch(c.group(0))]
         if m:
             celulas.append((m.start(), m.group(0)))
             pos = m.end()
@@ -155,15 +157,16 @@ def _celulas_rotuladas(linha: str, rotulos: set[re.Pattern]) -> list[tuple[int, 
 
 def _nos_rotulos(parte: re.Pattern, linhas: list[str], precos: list[list], i: int, k: int,
                  rotulos: set[re.Pattern]) -> bool:
-    """Como `_no_cabecalho`, no cabeçalho mais próximo acima com rótulos colados; só confirma quando ele
-    tem tantas colunas quanto a linha tem preços."""
+    """Como `_no_cabecalho`, no cabeçalho mais próximo acima com rótulos colados, contando as colunas da
+    direita para a esquerda: à esquerda dos preços a linha pode ter medidas e outros números."""
     for j in range(i - 1, -1, -1):
         celulas = _celulas_rotuladas(linhas[j], rotulos)
         if celulas is None:
             continue
-        if len(celulas) != len(precos[i]):
+        n = len(celulas) - len(precos[i]) + k
+        if n < 0:
             return False
-        inicio, rotulo = celulas[k]
+        inicio, rotulo = celulas[n]
         return parte.fullmatch(rotulo) is not None and precos[i][k][1] + 3 >= inicio
     return False
 
@@ -271,14 +274,18 @@ def _fora_do_padrao(linhas: list[Linha]) -> None:
 
 
 def conferir(linhas: list[Linha], paginas: list[Pagina], formato: Formato, forn_chave: str,
-             formatos: dict[str, Formato] | None = None) -> None:
-    """`formatos`: o formato do número de cada moeda que não segue o do documento (tabela com duas moedas)."""
+             formatos: dict[str, Formato] | None = None, moeda: str | None = None) -> None:
+    """`formatos`: o formato do número de cada moeda que não segue o do documento (tabela com duas moedas);
+    `moeda`: a do documento, para a linha sem moeda."""
     por_numero = {p.numero: p for p in paginas}
     codigos = {texto(l.codigo): _padrao(l.codigo) for l in linhas if _padrao(l.codigo or "")}
     texto_linhas = {p.numero: [_minusculo(t) for t in p.texto.splitlines()] for p in paginas}
-    formato_da = lambda linha: (formatos or {}).get(linha.moeda, formato)
-    precos_por_formato = {f: {n: [_precos(t, f, set(codigos)) for t in ts] for n, ts in texto_linhas.items()}
-                          for f in {formato, *(formatos or {}).values()}}
+    moeda_da = lambda linha: linha.moeda or moeda
+    formato_de = lambda m: (formatos or {}).get(m, formato)
+    formato_da = lambda linha: formato_de(moeda_da(linha))
+    precos_por_moeda = {m: {n: [_precos(t, formato_de(m), set(codigos), m) for t in ts]
+                            for n, ts in texto_linhas.items()}
+                        for m in {moeda, *map(moeda_da, linhas)}}
     posicoes = {n: [_codigos_na_linha(t, codigos) for t in ts] for n, ts in texto_linhas.items()}
     suspeitas = {p.numero for p in paginas if tem_instrucao(p.texto)}
     rotulos = defaultdict(set)  # partes das variações da página: os rótulos que um cabeçalho pode ter
@@ -290,14 +297,14 @@ def conferir(linhas: list[Linha], paginas: list[Pagina], formato: Formato, forn_
 
     for linha in linhas:
         pagina = por_numero.get(linha.pagina)
-        precos_linhas = precos_por_formato[formato_da(linha)]
+        precos_linhas = precos_por_moeda[moeda_da(linha)]
         if linha.preco is None and not (linha.preco_texto or "").strip():
             linha.marcar(MOTIVO_NAO_LIDO)
         elif linha.preco is None and not re.search(r"[1-9]", linha.preco_texto or ""):
             linha.marcar(f"{MOTIVO_SEM_PRECO}: '{linha.preco_texto}'")
         elif linha.preco is None:
             linha.marcar(f"preço ilegível: '{linha.preco_texto}'")
-        elif separador_suspeito(linha.preco_texto, formato_da(linha)):
+        elif separador_suspeito(linha.preco_texto, formato_da(linha), moeda_da(linha)):
             linha.marcar(MOTIVO_SEPARADOR)
         if pagina is None:
             linha.marcar(f"página {linha.pagina} não existe no arquivo")

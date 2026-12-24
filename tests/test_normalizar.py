@@ -229,3 +229,40 @@ def test_ano_com_dois_digitos():
     assert n.converter_periodo("15.02.2027") == date(2027, 2, 15)
     assert n.encontrar_vigencia("Tabela para revenda – vigência a partir de 15.02.27") == date(2027, 2, 15)
     assert n.data_confirmada("15/02/2027", "vigência a partir de 15.02.27") == date(2027, 2, 15)
+
+
+def test_em_reais_virgula_e_sempre_decimal():
+    tabela = ["Preço (R$)", "PA-01 Parafuso cento 12,400", "PA-04 Dobradiça un 1,250", "PA-05 un 2,375"]
+    assert n.detectar_formato(tabela, "BRL") == "br"
+    assert n.converter_preco("1,250", n.detectar_formato(tabela, "BRL")) == Decimal("1.250")
+    assert not n.separador_suspeito("1,250", "br", "BRL")
+    assert n.separador_suspeito("1,250", "br")  # sem saber a moeda continua suspeito
+    assert n.detectar_formato(["R$ 1,250.00 e R$ 3,370.00"], "BRL") == "us"  # prova forte do outro formato vale
+    assert n.detectar_formato(["Jequitibá $3,370 $3,830 $4,550"], "USD") == "us"
+
+
+def test_numero_que_comeca_com_zero_nunca_e_milhar():
+    assert n.converter_preco("0,085", "us") == Decimal("0.085")
+    assert n.converter_preco("0.085", "br") == Decimal("0.085")
+    assert n.detectar_formato(["0,085 0,190 0,250"]) == "br"
+
+
+def test_dia_e_mes_com_um_digito():
+    assert n.converter_periodo("1/3/2027") == date(2027, 3, 1)
+    assert n.converter_periodo("10/3/27") == date(2027, 3, 10)
+    assert n.encontrar_vigencia("Tabela 22 – vigência a partir de 1/3/2027") == date(2027, 3, 1)
+    assert n.data_confirmada("10/3/27", "válida a partir de 10/03/2027") == date(2027, 3, 10)
+
+
+def test_bimestre_e_trimestre():
+    assert n.converter_periodo("1º bimestre/2027") == date(2027, 1, 1)
+    assert n.converter_periodo("2º BIMESTRE DE 2027") == date(2027, 3, 1)
+    assert n.converter_periodo("2º bimestre de 2027", fim=True) == date(2027, 4, 30)
+    assert n.converter_periodo("3º trimestre 2027") == date(2027, 7, 1)
+    assert n.converter_periodo("2º semestre de 2027") == date(2027, 7, 1)
+    assert n.encontrar_vigencia("Importadora X\nTabela 1º bimestre/2027 – preços sem centavos") == date(2027, 1, 1)
+
+
+def test_data_completa_no_topo_vale_como_vigencia():
+    assert n.encontrar_vigencia("Seating: 902 October 2, 2026\nProduct Number") == date(2026, 10, 2)
+    assert n.encontrar_vigencia("Tabela de preços\nválida até 31/03/2027") is None

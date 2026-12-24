@@ -432,3 +432,27 @@ def test_moeda_da_linha_usa_o_formato_dela():
     conferir([reais, dolar], [pag], "br", "f", formatos={"USD": "us"})
     assert MOTIVO_SEPARADOR not in dolar.motivos
     assert not any(m.startswith("preço não encontrado") for m in dolar.motivos)
+
+
+def test_cabecalho_com_moeda_ao_lado_do_rotulo_confere_da_direita_para_a_esquerda():
+    pagina = Pagina(numero=1, texto=(
+        "Código Produto Medidas Tecido (R$) Couro (R$)\n"
+        "AT-10 Sofá Atalaia 210 × 90 × 80 7.200,00 9.900,00\n"
+        "AT-20 Poltrona Mirante 74 × 78 × 82 2.900,00 4.100,00"))
+    certas = [_linha(codigo="AT-10", produto="Sofá Atalaia", variacao="Tecido", preco="7200", preco_texto="7.200,00"),
+              _linha(codigo="AT-10", produto="Sofá Atalaia", variacao="Couro", preco="9900", preco_texto="9.900,00"),
+              _linha(codigo="AT-20", produto="Poltrona Mirante", variacao="Couro", preco="4100", preco_texto="4.100,00")]
+    trocadas = [_linha(codigo="AT-10", produto="Sofá Atalaia", variacao="Tecido", preco="9900", preco_texto="9.900,00"),
+                _linha(codigo="AT-20", produto="Poltrona Mirante", variacao="Couro", preco="2900", preco_texto="2.900,00")]
+    conferir(certas, [pagina], "br", "f")
+    conferir(trocadas, [pagina], "br", "f")
+    assert [l.motivos for l in certas] == [[]] * 3
+    assert [l.status for l in trocadas] == ["CONFERIR"] * 2
+
+
+def test_em_reais_tres_casas_nao_e_separador_suspeito():
+    pagina = Pagina(numero=1, texto="Código Item Unidade Preço (R$)\nPA-04 Dobradiça reta un 1,250")
+    linha = _linha(codigo="PA-04", produto="Dobradiça reta", preco="1.25", preco_texto="1,250")
+    linha.moeda = "BRL"
+    conferir([linha], [pagina], "br", "f", moeda="BRL")
+    assert linha.motivos == []

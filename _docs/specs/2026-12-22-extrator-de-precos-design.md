@@ -135,8 +135,9 @@ documento, porque isso cobra texto **e** imagem de cada página.
   A linha pode ter moeda própria, indicada pela IA (coluna "FOB US$" numa tabela em reais); sem ela,
   vale a do documento. Com mais de uma moeda, o formato do número sai dos preços de cada moeda
   ("1,650" em dólar é 1.650), e a conferência e o padrão das variações comparam só preços da mesma moeda.
-- **Número sem centavos.** O formato (br ou us) sai dos preços com centavos; sem nenhum, do
-  milhar do documento ("1.260" é br, "$3,370" é us).
+- **Número sem centavos.** O formato (br ou us) sai dos preços com centavos; sem nenhum, em
+  reais a vírgula é decimal ("1,250" é 1,25), e nas outras moedas vale o milhar do documento
+  ("1.260" é br, "$3,370" é us). Número que começa com "0," ou "0." nunca é milhar.
   `paginas_com_instrucao` é onde a IA viu texto com cara de instrução, inclusive em imagem,
   que o código não lê.
   A IA devolve o preço **como está escrito**. Quem converte para número é o código. CNPJ e
@@ -147,10 +148,11 @@ documento, porque isso cobra texto **e** imagem de cada página.
   esgotado, cancelado ou com preço zero **vira linha**, com a condição em observação, e vai
   para CONFERIR. Preço que o fornecedor não pratica (referência, mercado, concorrente,
   consumidor) não vira linha.
-- **Datas.** Valem dd/mm/aaaa, dd.mm.aaaa, dd/mm/aa e dd.mm.aa (ano 20aa), aaaa.mm.dd e aaaa-mm-dd, "15 de janeiro de 2027", "Jan 15, 2027",
+- **Datas.** Valem dd/mm/aaaa, dd.mm.aaaa, dd/mm/aa e dd.mm.aa (ano 20aa; dia e mês com um ou dois dígitos), aaaa.mm.dd e aaaa-mm-dd, "15 de janeiro de 2027", "Jan 15, 2027",
   mês em português ou inglês ("janeiro/2027", "jan de 2027", "fev 2027", "July, 2026"), mm/aaaa
-  ("01/2027"), intervalo de meses ("jan/fev 2027") e semestre ("1º semestre de 2027"): o início
-  é o primeiro dia do período, o fim é o último. A data da IA vale se o mesmo valor está escrito
+  ("01/2027"), intervalo de meses ("jan/fev 2027"), bimestre, trimestre e semestre ("1º semestre de 2027",
+  "2º bimestre/2027"): o início é o primeiro dia do período, o fim é o último. Sem rótulo de
+  vigência, vale a primeira data ou período do topo da página, fora de rótulo de fim ou de emissão. A data da IA vale se o mesmo valor está escrito
   no texto, em qualquer desses formatos ("15/01/2027" se confirma com "Jan 15, 2027"). Se não está, vale a que o código achar. Se o documento tem
   página de imagem, vale a data lida pela IA, com alerta "vigência lida de imagem (dd/mm/aaaa):
   confira" (o mesmo para a validade). Sem nenhuma, a coluna Vigência fica em branco, a linha
@@ -200,8 +202,9 @@ parte de data, CNPJ ou código. Depois:
   cabeçalho que corresponde à posição do preço, contada da direita. Célula vazia ("—", "×",
   "sob consulta") conta como coluna. Cabeçalho é a linha mais próxima acima sem preço de dado.
   Quando o cabeçalho tem um espaço só entre as colunas ("1,50 × 2,00 2,00 × 2,50"), as colunas
-  são os rótulos de variação da página achados nele, mais o texto que sobra entre eles; só
-  confirma se há tantas colunas quanto preços na linha;
+  são os rótulos de variação da página achados nele, mais o texto que sobra entre eles; a
+  célula que é só moeda ("Tecido (R$)") não conta, e as colunas se contam da direita, porque à
+  esquerda dos preços a linha pode ter medidas;
 - **em cartões:** o código está no título do cartão, na linha mais próxima acima e na mesma
   coluna; a variação fica na linha do preço, só com pontilhado entre as duas, ou no título.
   Códigos com cara de código achados no texto também contam, mesmo que a IA não os devolva,
@@ -333,6 +336,7 @@ outro jeito).
 | **novo** | A chave não existe na base | Cria o item e a 1ª versão de preço |
 | **igual** | Mesma chave, mesmo preço | Nada é gravado; só é contado |
 | **alterado** | Mesma chave, preço diferente, vigência mais nova que a da base | Nova versão; a anterior fica no histórico |
+| **alterado sem data** | Mesma chave, preço diferente, arquivo sem vigência | A linha vira CONFERIR ("vigência não identificada: preço diferente do da base"); aprovada pela pessoa, vale a partir da aprovação ou da vigência anterior, a mais nova |
 | **conflito** | Mesma chave, preço diferente, vigência igual ou mais antiga | A linha vira CONFERIR e não é gravada |
 | **sumiu** | Item do fornecedor na base que não veio neste arquivo | Nada é gravado; aviso no Resumo |
 

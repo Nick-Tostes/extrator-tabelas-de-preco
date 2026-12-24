@@ -233,9 +233,10 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
     # a linha pode ter moeda própria (coluna "FOB US$" numa tabela em reais), com o formato de número dela
     textos = [p.texto for p in paginas]
     moeda_doc = detectar_moeda(textos) or ext.moeda
+    formato = detectar_formato(textos, moeda_doc)  # a moeda da IA (página de imagem) também decide o formato
     moeda_de = lambda l: l.moeda or moeda_doc
     moedas = {moeda_de(l) for l in ext.linhas}
-    formatos = {m: detectar_formato([l.preco_texto for l in ext.linhas if moeda_de(l) == m])
+    formatos = {m: detectar_formato([l.preco_texto for l in ext.linhas if moeda_de(l) == m], m)
                 for m in moedas if m and m != moeda_doc}
     formato_de = lambda l: formatos.get(moeda_de(l), formato)
     if None in moedas:
@@ -271,7 +272,7 @@ def _montar(r: ResultadoArquivo, ext: _Extracao, paginas: list[Pagina], formato:
             linha.marcar(MOTIVO_NAO_E_TABELA)
         linhas.append(linha)
     linhas, r.descartadas = deduplicar(linhas, forn_chave)
-    conferir(linhas, paginas, formato, forn_chave, formatos)
+    conferir(linhas, paginas, formato, forn_chave, formatos, moeda=moeda_doc)
     if fim is not None and fim < agora.date():
         vencida = f"tabela vencida em {fim:%d/%m/%Y}"
         for linha in linhas:
@@ -330,7 +331,8 @@ def processar_arquivo(nome: str, dados: bytes, ctx: Contexto, agora: datetime | 
             ctx.base.registrar(copia)
             return copia
 
-    formato = detectar_formato([p.texto for p in paginas])
+    textos = [p.texto for p in paginas]
+    formato = detectar_formato(textos, detectar_moeda(textos))
     uteis, alertas_herdados = _paginas_uteis(paginas)
     for _tentativa in range(2):
         r = ResultadoArquivo(arquivo=arquivo.nome, sha256=arquivo.sha256, hash_conteudo=hash_conteudo,

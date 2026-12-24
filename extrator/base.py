@@ -14,6 +14,7 @@ from extrator.normalizar import chave, texto
 from extrator.normalizar import fornecedor as chave_fornecedor
 
 MOTIVO_CONFLITO_BASE = "conflito com a base: preço diferente para a mesma vigência"
+MOTIVO_SEM_VIGENCIA = "vigência não identificada: preço diferente do da base"
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS arquivos (
@@ -148,6 +149,9 @@ class Base:
             preco, vigencia_anterior = self._ultima_versao(item)
             if preco == linha.preco:
                 classificacao = "igual"
+            elif linha.vigencia is None:  # sem data não dá para dizer se é mais novo: a pessoa confere
+                classificacao = "alterado"
+                linha.marcar(MOTIVO_SEM_VIGENCIA)
             elif vigencia > vigencia_anterior:
                 classificacao = "alterado"
             else:
@@ -204,7 +208,11 @@ class Base:
                     ).lastrowid
                 else:
                     preco, vigencia_anterior = self._ultima_versao(item)
-                    if preco == linha.preco or vigencia <= vigencia_anterior:
+                    if preco == linha.preco:
+                        continue
+                    if linha.vigencia is None:  # só chega aqui aprovado pela pessoa: vale a partir de agora
+                        vigencia = max(vigencia, vigencia_anterior)
+                    elif vigencia <= vigencia_anterior:
                         continue
                 self.con.execute("INSERT INTO versoes (item_id, preco, moeda, vigencia, arquivo_sha, gravado_em) "
                                  "VALUES (?, ?, ?, ?, ?, ?)",

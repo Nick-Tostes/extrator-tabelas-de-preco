@@ -35,7 +35,7 @@ def _nome_mes(grupo: str) -> str:
 
 # Em texto normalizado (sem acento, "1º" vira "1o"). A ordem vale: no mesmo ponto, ganha a primeira forma.
 _DATAS = {
-    "dma": r"(?<!\d)(?<!\d\.)(?P<d>\d{2})(?P<s>[/.])(?P<m>\d{2})(?P=s)(?P<a>(?:19|20)\d{2}|\d{2})(?!\d|\.\d)",  # 08/11/2026, 15.02.27
+    "dma": r"(?<!\d)(?<!\d\.)(?P<d>\d{1,2})(?P<s>[/.])(?P<m>\d{1,2})(?P=s)(?P<a>(?:19|20)\d{2}|\d{2})(?!\d|\.\d)",  # 08/11/2026, 15.02.27, 1/3/2027
     "amd": r"(?<![\d.])(?P<a>(?:19|20)\d{2})(?P<s>[.-])(?P<m>\d{2})(?P=s)(?P<d>\d{2})(?![\d.])",  # 2026.11.08
     "d_mes_a": r"(?<!\d)(?P<d>\d{1,2})(?:\s+de\s+|[\s-]+)" + _nome_mes("m") + r"(?:\s+de\s+|[\s,-]+)" + _ANO,
     "mes_d_a": _nome_mes("m") + r"\s+(?P<d>\d{1,2})(?:st|nd|rd|th)?,?\s+" + _ANO,                 # Jan 15, 2027
@@ -44,7 +44,8 @@ _PERIODOS = {
     "mm_a": r"(?<![\d/.,])(?P<m>0[1-9]|1[0-2])/" + _ANO,                                       # 01/2027
     "faixa": _nome_mes("i") + r"\s*[/-]\s*" + _nome_mes("f") + _SEP + _ANO,                   # jan/fev 2027
     "mes_a": _nome_mes("m") + _SEP + _ANO,
-    "semestre": r"(?<![a-z0-9])(?P<s>[12])\s*[o°]?\s*semestre\s*(?:de\s*)?" + _ANO,
+    # "1º semestre de 2027", "2º bimestre/2027", "3o trimestre 2027"
+    "parte": r"(?<![a-z0-9])(?P<n>[1-6])\s*[o°]?\s*(?P<t>bimestre|trimestre|semestre)\s*(?:/|de\b)?\s*" + _ANO,
 }
 
 
@@ -63,6 +64,8 @@ _FIM = re.compile(r"(valid[ao]s? ate|validade|vence em|valid until|valid through
                   + _QUANDO_TXT + ")")
 _ROTULO_FIM = re.compile(r"\b(ate|validade|vence|until|through|expires)\b")
 LINHAS_DO_TOPO = 8
+_MESES_DA_PARTE = {"bimestre": 2, "trimestre": 3, "semestre": 6}
+_ROTULO_EMISSAO = re.compile(r"\b(emitid|emissao|gerad|impress)")
 
 
 def texto(valor: str | None) -> str:
@@ -154,7 +157,10 @@ def converter_preco(bruto: str | None, formato: Formato = "br") -> Decimal | Non
     if not m:
         return None
     t = m.group(0)
-    t = t.replace(".", "").replace(",", ".") if formato == "br" else t.replace(",", "")
+    if re.fullmatch(r"0[.,]\d+", t):  # "0,085": começa com zero, o separador só pode ser decimal
+        t = t.replace(",", ".")
+    else:
+        t = t.replace(".", "").replace(",", ".") if formato == "br" else t.replace(",", "")
     if t.count(".") > 1:
         return None
     try:
@@ -180,8 +186,9 @@ def parece_preco(token: str, formato: Formato) -> bool:
     return bool(re.search(re.escape(separador) + r"\d{2}$", token))
 
 
-def detectar_formato(textos: list[str]) -> Formato:
-    """Conta só evidência forte de preço: moeda com centavos ou milhar com centavos. Medida não conta."""
+def detectar_formato(textos: list[str], moeda: str | None = None) -> Formato:
+    """Conta só evidência forte de preço: moeda com centavos ou milhar com centavos. Medida não conta.
+    Sem essa evidência, em reais a vírgula é decimal ("1,250" é 1,25); nas outras moedas vale o milhar."""
     junto = "\n".join(textos)
     br = len(re.findall(r"R\$\s*\d[\d.]*,\d{2}(?!\d)", junto)) + len(
         re.findall(r"(?<![\d.,])\d{1,3}(?:\.\d{3})+,\d{2}(?!\d)", junto)
@@ -190,20 +197,26 @@ def detectar_formato(textos: list[str]) -> Formato:
         re.findall(r"(?<![\d.,])\d{1,3}(?:,\d{3})+\.\d{2}(?!\d)", junto)
     )
     if br == us == 0:  # sem centavos: vale o milhar do documento ("1.260" é br; "$3,370" é us)
-        br = len(re.findall(r"(?<![\d.,])\d{1,3}(?:\.\d{3})+(?![\d.,])", junto))
-        us = len(re.findall(r"(?<![\d.,])\d{1,3}(?:,\d{3})+(?![\d.,])", junto))
+        if moeda == "BRL":
+            return "br"
+        br = len(re.findall(r"(?<![\d.,])[1-9]\d{0,2}(?:\.\d{3})+(?![\d.,])", junto))  # "0,085" não é milhar
+        us = len(re.findall(r"(?<![\d.,])[1-9]\d{0,2}(?:,\d{3})+(?![\d.,])", junto))
     return "us" if us > br and us > 0 else "br"
 
 
-def separador_suspeito(preco_texto: str | None, formato: Formato) -> bool:
+def separador_suspeito(preco_texto: str | None, formato: Formato, moeda: str | None = None) -> bool:
     """O número do preço usa o separador decimal do outro formato (ex.: 189.90 num documento br), ou tem
-    3 casas depois do separador decimal do documento (ex.: 3,370 num documento br): pode ser milhar."""
+    3 casas depois do separador decimal do documento (ex.: 3,370 num documento br): pode ser milhar.
+    Em reais a vírgula é decimal, e número que começa com zero ("0,085") não é milhar."""
     m = _TOKEN.search(preco_texto or "")
     if not m:
         return False
     t = m.group(0)
+    if re.fullmatch(r"0[.,]\d+", t):
+        return False
     if formato == "br":
-        return "," not in t and bool(re.search(r"\.\d{1,2}$", t)) or "." not in t and bool(re.search(r",\d{3}$", t))
+        return ("," not in t and bool(re.search(r"\.\d{1,2}$", t))
+                or moeda != "BRL" and "." not in t and bool(re.search(r",\d{3}$", t)))
     return bool(re.search(r",\d{2}$", t)) or "," not in t and bool(re.search(r"\.\d{3}$", t))
 
 
@@ -221,10 +234,12 @@ def _valor(m: re.Match, fim: bool) -> date | None:
         if forma in ("d_mes_a", "mes_d_a"):
             return date(int(g("a")), _NUMERO_DO_MES[g("m")], int(g("d")))
         ano = int(g("a"))
-        if forma == "semestre":
-            if g("s") == "1":
-                return date(ano, 6, 30) if fim else date(ano, 1, 1)
-            return date(ano, 12, 31) if fim else date(ano, 7, 1)
+        if forma == "parte":
+            meses, n = _MESES_DA_PARTE[g("t")], int(g("n"))
+            if n * meses > 12:
+                return None
+            mes = n * meses if fim else (n - 1) * meses + 1
+            return date(ano, mes, calendar.monthrange(ano, mes)[1] if fim else 1)
         mes = int(g("m")) if forma == "mm_a" else _NUMERO_DO_MES[g(("f" if fim else "i") if forma == "faixa" else "m")]
         return date(ano, mes, calendar.monthrange(ano, mes)[1] if fim else 1)
     except ValueError:
@@ -240,14 +255,15 @@ def converter_periodo(bruto: str | None, fim: bool = False) -> date | None:
 
 def encontrar_vigencia(texto_documento: str) -> date | None:
     """Início da vigência: data ou período depois de 'a partir de', 'vigência', 'em vigor', 'as of'...;
-    senão, período sozinho no topo da primeira página ("Tabela de preços - janeiro/2027")."""
+    senão, data ou período sozinho no topo da primeira página ("Tabela de preços - janeiro/2027",
+    "Seating: 902 October 2, 2026"), fora de rótulo de fim ou de emissão."""
     m = _INICIO.search(texto(texto_documento))
     if m:
         return converter_periodo(m.group("quando"))
     topo = [t for t in map(texto, texto_documento.splitlines()) if t][:LINHAS_DO_TOPO]
     for linha in topo:
-        for p in _PERIODO.finditer(linha):
-            if not _ROTULO_FIM.search(linha[:p.start()]):
+        for p in _QUANDO.finditer(linha):
+            if not _ROTULO_FIM.search(linha[:p.start()]) and not _ROTULO_EMISSAO.search(linha[:p.start()]):
                 return _valor(p, False)
     return None
 

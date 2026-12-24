@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from extrator.base import Base
+from extrator.base import MOTIVO_SEM_VIGENCIA, Base
 from extrator.modelos import Linha, ResultadoArquivo, Revisada
 
 FORN = "madeiras silva"
@@ -212,3 +212,31 @@ def test_codigo_com_varias_variacoes_nao_casa_so_pelo_codigo(base):
     _aprovado(base, [_linha(codigo="A1", variacao="Branco"), _linha(codigo="A1", variacao="Preto", preco="199.90")], "s1")
     r = _aprovado(base, [_linha(codigo="A1", variacao="Cinza", preco="209.90", vigencia=date(2027, 1, 1))], "s2")
     assert sorted(m.classificacao for m in r.mudancas) == ["novo", "sumiu", "sumiu"]
+
+
+def test_medida_no_nome_nao_muda_a_comparacao_por_codigo(base):
+    _aprovado(base, [_linha(codigo="AT-10", produto="Sofá Atalaia", variacao="Tecido"),
+                     _linha(codigo="AT-10", produto="Sofá Atalaia", variacao="Couro", preco="299.90")], "s1")
+    novas = [_linha(codigo="AT-10", produto="Sofá Atalaia 210x90x80 cm", variacao="Tecido", preco="199.90",
+                    vigencia=date(2027, 1, 1)),
+             _linha(codigo="AT-10", produto="Sofá Atalaia 210x90x80 cm", variacao="Couro", preco="299.90",
+                    vigencia=date(2027, 1, 1))]
+    assert [m.classificacao for m in base.classificar(novas, FORN, HOJE)] == ["alterado", "igual"]
+
+
+def test_preco_diferente_sem_vigencia_nao_e_conflito(base):
+    _aprovado(base, [_linha(vigencia=date(2027, 1, 1))], "s1")
+    sem_data = _linha(preco="199.90", vigencia=None)
+    mudancas = base.classificar([sem_data], FORN, HOJE)
+    assert [m.classificacao for m in mudancas] == ["alterado"]
+    assert sem_data.status == "CONFERIR" and sem_data.motivos == [MOTIVO_SEM_VIGENCIA]
+
+
+def test_sem_vigencia_aprovado_pela_pessoa_vale(base):
+    _aprovado(base, [_linha(vigencia=date(2027, 1, 1))], "s1")
+    sem_data = _linha(preco="199.90", vigencia=None)
+    r = _resultado([sem_data], "s2")
+    r.mudancas = base.classificar(r.linhas, FORN, HOJE)
+    base.registrar(r)
+    base.aprovar("s2", QUANDO, {1: Revisada(Decimal("199.90"), "BRL")})
+    assert base.vigentes()[0].preco == Decimal("199.90") and _versoes(base) == 2
