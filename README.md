@@ -158,7 +158,7 @@ _docs/         especificação e planos
 ```
 
 ```bash
-.venv/Scripts/python -m pytest          # 366 testes, sem IA
+.venv/Scripts/python -m pytest          # 370 testes, sem IA
 .venv/Scripts/python -m pytest -m ia    # testes com a API real
 .venv/Scripts/python avaliar.py dados/desenvolvimento --respostas <pasta>   # mede de novo, sem custo
 ```
